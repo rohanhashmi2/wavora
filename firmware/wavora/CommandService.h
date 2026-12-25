@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CommandResolver.h"
+#include "DeviceSelection.h"
 #include "LightingPlanner.h"
 #include "RfTransmitter.h"
 
@@ -33,6 +34,23 @@ struct ExecutionResult {
   CommandResult lastCommand;  // Meaningful for CommandFailed.
 };
 
+enum class BatchStatus : uint8_t { InvalidRequest, NoEligibleDevices, PreflightRejected, Completed, Interrupted };
+enum class BatchDeviceStatus : uint8_t {
+  NotAttempted, SkippedOff, SkippedUnknownPower, Rejected, AlreadyAtTarget, Completed, Failed
+};
+
+struct BatchDeviceResult {
+  DeviceId id;
+  BatchDeviceStatus status;
+  ExecutionResult target;  // Meaningful for Rejected, Completed, and Failed.
+};
+
+struct BatchResult {
+  BatchStatus status;
+  size_t count;
+  BatchDeviceResult devices[kDeviceCount];  // Selected devices only, in registry order.
+};
+
 // One instance and one synchronous, non-reentrant caller. The reporter must
 // not dispatch more commands. Sent means emitted, not acknowledged by a lamp.
 class CommandService {
@@ -47,6 +65,7 @@ class CommandService {
   const EstimatedLightingState* estimatedState(DeviceId id) const { return lighting_.find(id); }
   ExecutionResult calibrate(DeviceId id, CalibrationKind kind);
   ExecutionResult executeTarget(DeviceId id, LightingDimension dimension, int percent);
+  BatchResult executeSelectedTargets(DeviceSelection selection, LightingDimension dimension, int percent);
 
  private:
   CommandResult executeDevice(const Device& device, Action action);

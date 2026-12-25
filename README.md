@@ -1,6 +1,6 @@
 # Wavora — Atmosphere, engineered.
 
-Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three supported floor lamps and an LED strip, individually or as a group, over USB Serial. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
+Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three floor lamps and an LED strip independently over USB Serial, with master power and selected-device brightness and temperature controls. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
 
 **Milestone 2 baseline:** The owner [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification) after a successful IDE Verify. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
 
@@ -9,6 +9,8 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 **Milestone 3B:** The [lighting planner](docs/architecture.md#normalized-targets-and-relative-plans) maps integer percentages to native levels and calculates bounded relative steps. The revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3b-verification-closeout).
 
 **Milestone 3C is complete.** [Individual calibration and target execution](docs/radio-recovery.md#developer-lighting-commands) passed host tests, Arduino IDE Verify, and [owner-reported functional checks on all four lamps](docs/handoff.md#owner-hardware-verification). The reported levels are Serial estimates, not instrument measurements. Corrupted startup output recurred during upload; the board became responsive, but the cause remains unresolved.
+
+**Milestone 3D is complete.** [Selected-device targets](docs/architecture.md#selected-device-global-targets) passed host tests and owner Arduino IDE Verify. The [3D verification closeout](docs/handoff.md#milestone-3d-verification-closeout) records the independent batch review and owner-reported functional hardware checks. These checks do not establish measured RF timing, actual light levels, or lamp acknowledgment. Intermittent startup Serial corruption remains unresolved.
 
 ## Hardware and software
 
@@ -26,6 +28,8 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 On a board running Wavora, open Serial Monitor at **115200 baud** and select **Newline** (LF) or **Both NL & CR** (CRLF). Send `m` for the menu, `r1` to turn on the right lamp, `l+` to brighten the left lamp, `tt` to cycle the strip temperature, or `a0` to turn all supported lights off. Commands are case-insensitive; a line is not processed until LF arrives. See the [command and recovery guide](docs/radio-recovery.md#serial-input) and the [RF command reference](docs/rf-reference.md#device-registry).
 
 For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can block for several seconds during RF sequences.
+
+Use `set a b 50` for all eligible lamps or `set a t 80 rlt` to adjust only the two corners and strip. Off and unknown-power lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Exclusions do not apply to master `a1`/`a0`, and either corner can still be controlled independently.
 
 ## Run host tests
 
@@ -46,7 +50,7 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration ordering, and target execution. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration ordering, and individual and selected-device target execution. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
@@ -58,6 +62,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 ## Roadmap
 
-The next planned milestone is a local API and persistence. The standalone ESP32 app will serve a static React/Vite frontend and a same-origin C++ REST API, with LittleFS proposed for web assets, NVS for settings, and `wavora.local` with IP fallback. Matching absolute brightness and temperature across devices remains future lighting-engine work. Networking, the API, and the web UI are not implemented. The planned runtime requires no laptop or external server.
+**Next: Milestone 3E — fixed lighting scenes**, before networking and the local API. Scenes can assign matching targets to both corners without linking them, and may give the comparatively strong Spiral Lamp a lower brightness target. Matching physical brightness and temperature across devices remains future work. Scenes, networking, the API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.

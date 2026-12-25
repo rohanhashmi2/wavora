@@ -29,6 +29,19 @@ ExecutionResult rejected(PlanStatus reason) {
   return {ExecutionStatus::Rejected, reason, 0, {}};
 }
 
+LightingPlan planExecutableTarget(const DeviceCapabilities& caps, const EstimatedLightingState& estimate,
+                                  LightingDimension dimension, int percent) {
+  const LightingPlan plan = planLightingTarget(caps, estimate, dimension, percent);
+  if (plan.status == PlanStatus::Ready) {
+    const uint8_t levels = dimension == LightingDimension::Brightness
+      ? caps.brightnessLevels : caps.temperatureLevels;
+    if (!validStepCount(levels) || plan.commandCount > kMaxAdjustmentSteps) {
+      return {PlanStatus::InvalidRequest, kUnknownNativeLevel, Action::Count, 0};
+    }
+  }
+  return plan;
+}
+
 }  // namespace
 
 ExecutionResult CommandService::calibrate(DeviceId id, CalibrationKind kind) {
@@ -80,16 +93,11 @@ ExecutionResult CommandService::executeTarget(DeviceId id, LightingDimension dim
   const Device* device = findDeviceById(id);
   if (device == nullptr) return {ExecutionStatus::UnknownDevice, PlanStatus::InvalidRequest, 0, {}};
   const auto& caps = device->capabilities;
-  const LightingPlan initial = planLightingTarget(caps, *estimatedState(id), dimension, percent);
+  const LightingPlan initial = planExecutableTarget(caps, *estimatedState(id), dimension, percent);
   if (initial.status == PlanStatus::AlreadyAtTarget) {
     return {ExecutionStatus::AlreadyAtTarget, initial.status, 0, {}};
   }
   if (initial.status != PlanStatus::Ready) return rejected(initial.status);
-  const uint8_t levels = dimension == LightingDimension::Brightness ? caps.brightnessLevels : caps.temperatureLevels;
-  if (!validStepCount(levels) || initial.commandCount > kMaxAdjustmentSteps) {
-    return rejected(PlanStatus::InvalidRequest);
-  }
-
   ExecutionResult result{ExecutionStatus::Completed, PlanStatus::Ready, 0, {}};
   LightingPlan current = initial;
   for (uint8_t remaining = initial.commandCount; remaining > 0; --remaining) {
@@ -103,6 +111,66 @@ ExecutionResult CommandService::executeTarget(DeviceId id, LightingDimension dim
   }
   if (current.status != PlanStatus::AlreadyAtTarget) result.status = ExecutionStatus::StateChanged;
   return result;
+}
+
+BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, LightingDimension dimension, int percent) {
+  BatchResult batch{};
+  batch.status = BatchStatus::InvalidRequest;
+  if (selection.empty() || (dimension != LightingDimension::Brightness && dimension != LightingDimension::Temperature) ||
+      percent < 0 || percent > 100) return batch;
+
+  bool eligible = false;
+  bool rejectedPlan = false;
+  for (const Device& device : kDevices) {
+    if (!selection.contains(device.id)) continue;
+    auto& result = batch.devices[batch.count++];
+    result.id = device.id;
+    result.status = BatchDeviceStatus::NotAttempted;
+    const auto& estimate = *estimatedState(device.id);
+    if (estimate.power == EstimatedPower::Off) {
+      result.status = BatchDeviceStatus::SkippedOff;
+      continue;
+    }
+    if (estimate.power != EstimatedPower::On) {
+      result.status = BatchDeviceStatus::SkippedUnknownPower;
+      continue;
+    }
+
+    eligible = true;
+    const auto plan = planExecutableTarget(device.capabilities, estimate, dimension, percent);
+    if (plan.status == PlanStatus::AlreadyAtTarget) {
+      result.status = BatchDeviceStatus::AlreadyAtTarget;
+    } else if (plan.status != PlanStatus::Ready) {
+      result.status = BatchDeviceStatus::Rejected;
+      result.target = rejected(plan.status);
+      rejectedPlan = true;
+    }
+  }
+
+  if (!eligible || rejectedPlan) {
+    batch.status = rejectedPlan ? BatchStatus::PreflightRejected : BatchStatus::NoEligibleDevices;
+    return batch;
+  }
+
+  bool priorSent = false;
+  for (size_t i = 0; i < batch.count; ++i) {
+    auto& result = batch.devices[i];
+    if (result.status != BatchDeviceStatus::NotAttempted) continue;
+    if (priorSent) delay(kLightingInterCommandDelayMs);
+    result.target = executeTarget(result.id, dimension, percent);
+    if (result.target.status == ExecutionStatus::Completed) {
+      result.status = BatchDeviceStatus::Completed;
+      priorSent = true;
+    } else if (result.target.status == ExecutionStatus::AlreadyAtTarget) {
+      result.status = BatchDeviceStatus::AlreadyAtTarget;
+    } else {
+      result.status = BatchDeviceStatus::Failed;
+      batch.status = BatchStatus::Interrupted;
+      return batch;
+    }
+  }
+  batch.status = BatchStatus::Completed;
+  return batch;
 }
 
 }  // namespace wavora

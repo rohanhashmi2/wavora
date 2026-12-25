@@ -132,6 +132,11 @@ SERIAL_COUNTS = {
                         "serial: Invalid lighting request.": 13,
                         "serial: Use an individual device key: r, l, s, or t.": 2,
                         "serial: Command line too long.": 1},
+    "serial-batch": {"serial: Invalid lighting request.": 9,
+                     "serial: Invalid character in command.": 1,
+                     "serial: Command line too long.": 1,
+                     "serial: No selected devices estimated on.": 1,
+                     "serial: Selected target complete (estimated; not acknowledged).": 4},
 }
 
 LIGHTING_CASES = {
@@ -156,6 +161,41 @@ LIGHTING_CASES = {
     ),
 }
 
+BATCH_CASES = {
+    "batch-targets": (),
+    "batch-preflight": (),
+    "batch-interrupted": (),
+    # MockSerial adds a prefix to every print call, including after a
+    # per-device prefix printed without a newline.
+    "serial-batch": (
+        "No selected devices estimated on.",
+        "Corner Right: serial: skipped; power unknown.",
+        "Corner Right -> ON | 0x98CA41",
+        "Corner Left -> OFF | 0x9E0C1A",
+        "Corner Right: serial: already at estimated target; no command sent.",
+        "Corner Left: serial: skipped; estimated off.",
+        "Corner Right: serial: Target complete (estimated; not acknowledged): 3 commands sent.",
+        "Corner Right: serial: Target complete (estimated; not acknowledged): 5 commands sent.",
+        "Corner Left: serial: skipped; estimated off.",
+        "LED Strip: serial: skipped; power unknown.",
+        "Corner Right: serial: already at estimated target; no command sent.",
+        "Spiral Lamp: serial: skipped; power unknown.",
+        "Selected target refused in preflight; no commands sent.",
+        "Corner Right: serial: Target refused: estimated level is unknown; calibrate explicitly.",
+        "Selected target interrupted; remaining commands stopped.",
+        "Corner Right: serial: Radio error: -30",
+        "Transmission outcome uncertain; lamp state unknown.",
+        "Target failed after 0 successful sends; sequence stopped.",
+        "Corner Right -> ON | 0x98CA41",
+        "Corner Left -> ON | 0x9E0C41",
+        "Spiral Lamp -> ON | 0x08C541",
+        "LED Strip -> ON | 0xBE5C01",
+        "Corner Right -> OFF | 0x98CA1A",
+        "Corner Left -> OFF | 0x9E0C1A",
+        "Spiral Lamp -> OFF | 0x08C51A",
+        "LED Strip -> OFF | 0xBE5C02",
+    ),
+}
 
 def main():
     tests = Path(__file__).resolve().parent
@@ -180,7 +220,7 @@ def main():
             ],
             check=True,
         )
-        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items()):
+        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(), *BATCH_CASES.items()):
             run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
@@ -202,6 +242,7 @@ def main():
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
         print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")
+        print(f"Selected target checks passed: {len(BATCH_CASES)} scenarios")
 
 
 if __name__ == "__main__":

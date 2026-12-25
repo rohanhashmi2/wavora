@@ -1,7 +1,6 @@
 #pragma once
 
-#include <stddef.h>
-#include <stdint.h>
+#include "DeviceSelection.h"
 
 namespace wavora {
 
@@ -11,10 +10,14 @@ enum class SerialLineKind : uint8_t {
 };
 
 struct SerialLine {
+  SerialLine(SerialLineKind kind, char device, char action, uint8_t percent, DeviceSelection selection = {})
+    : kind(kind), device(device), action(action), percent(percent), selection(selection) {}
+
   SerialLineKind kind;
   char device;
   char action;
   uint8_t percent;  // Only for SetBrightness and SetTemperature.
+  DeviceSelection selection;  // Only for set a.
 };
 
 class SerialLineParser {

@@ -27,11 +27,15 @@ There is no partial-line timeout. Unfinished input stays buffered until LF or re
 
 ### Developer lighting commands
 
-Use one lamp key (`r`, `l`, `s`, or `t`); these commands do not accept `a`. Separate tokens with spaces. Percentages are one to three decimal digits representing `0–100`; signs, decimal points, and extra tokens are rejected.
+Use individual lamp keys `r`, `l`, `s`, or `t`. Only `set` also accepts `a`. Separate tokens with spaces. Percentages are one to three decimal digits representing `0–100`; signs, decimal points, and extra tokens are rejected.
 
 - `state r` — show estimated power, mode, native levels and their normalized percentages, or `unknown`. Sends nothing.
 - `cal r` — explicitly calibrate the warmest temperature, then minimum brightness. It may first exit night mode. Requires estimated power on; it never powers on implicitly.
 - `cal r b` — calibrate minimum brightness without sending a temperature command. Requires estimated power on and estimated normal mode.
 - `set r b 50` or `set r t 80` — set one normalized brightness or temperature target using relative commands. A known estimate in normal mode is required; calibrate explicitly if the level is unknown. A temperature change invalidates brightness, so use `cal r b` before setting brightness again if that estimate is unknown. Brightness 0% is minimum, not off.
+- `set a b 50` or `set a t 80` — request a target for all eligible lamps.
+- `set a b 50 rl` or `set a t 80 rlt` — request a target only for the listed lamps. The optional selector is one token of distinct individual keys; order and case do not matter. Duplicate keys, `a` within the selector, and selectors on individual `set` commands are rejected.
 
 Commands report completion or refusal. Completion is an estimate based on successful RF sends, not lamp acknowledgment. On the first failure the sequence stops; if emission was uncertain, the relevant lamp's estimates become unknown and the command is never automatically replayed. The synchronous [sequence limits and pacing](architecture.md#individual-calibration-and-target-execution) apply; wait for the result before sending another line.
+
+[Selected targets](architecture.md#selected-device-global-targets) report off and unknown-power skips separately. They send nothing if any estimated-on selection fails preflight. Already-at-target lamps do not send; after an execution failure later ready lamps are reported as not attempted. Excluded lamps remain untouched. Legacy master `a1` and `a0` still address all lamps regardless of selection or estimates, subject to the existing stop-on-radio-error behavior.

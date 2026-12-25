@@ -147,7 +147,39 @@ static void reportExecution(const char* operation, const wavora::ExecutionResult
   }
 }
 
+static void reportBatch(const wavora::BatchResult& batch) {
+  switch (batch.status) {
+    case BatchStatus::InvalidRequest: Serial.println("Invalid selected target."); break;
+    case BatchStatus::NoEligibleDevices: Serial.println("No selected devices estimated on."); break;
+    case BatchStatus::PreflightRejected: Serial.println("Selected target refused in preflight; no commands sent."); break;
+    case BatchStatus::Completed: Serial.println("Selected target complete (estimated; not acknowledged)."); break;
+    case BatchStatus::Interrupted: Serial.println("Selected target interrupted; remaining commands stopped."); break;
+  }
+  for (size_t i = 0; i < batch.count; ++i) {
+    const auto& result = batch.devices[i];
+    Serial.printf("%s: ", findDeviceById(result.id)->name);
+    switch (result.status) {
+      case BatchDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
+      case BatchDeviceStatus::SkippedOff: Serial.println("skipped; estimated off."); break;
+      case BatchDeviceStatus::SkippedUnknownPower: Serial.println("skipped; power unknown."); break;
+      case BatchDeviceStatus::AlreadyAtTarget: Serial.println("already at estimated target; no command sent."); break;
+      case BatchDeviceStatus::Rejected:
+      case BatchDeviceStatus::Completed:
+      case BatchDeviceStatus::Failed:
+        reportExecution("Target", result.target);
+        break;
+    }
+  }
+}
+
 static void handleLightingRequest(const wavora::SerialLine& line) {
+  if (line.device == 'a' &&
+      (line.kind == SerialLineKind::SetBrightness || line.kind == SerialLineKind::SetTemperature)) {
+    const auto dimension = line.kind == SerialLineKind::SetBrightness
+      ? LightingDimension::Brightness : LightingDimension::Temperature;
+    reportBatch(commands.executeSelectedTargets(line.selection, dimension, line.percent));
+    return;
+  }
   const Device* device = findDeviceBySerialKey(line.device);
   if (device == nullptr) {
     Serial.println("Use an individual device key: r, l, s, or t.");

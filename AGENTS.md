@@ -5,7 +5,7 @@ Wavora is a local-first, ESP32/CC1101 RF home lighting controller. Read docs/rf-
 ## Scope and safety
 - Work in small, reviewable milestones. Inspect existing code first; preserve working sketches and local modifications. Ask before overwriting, replacing the toolchain, flashing physical hardware, publishing or adding paid services.
 - Treat RF reference values as verified experimental inputs; do not invent command codes or modify waveforms without tests and approval. Single radio queue; bounded transmissions; no continuous RF or control outside the owner's devices.
-- Store stable device IDs separately from mutable display names; group membership and scenes reference IDs. Treat sent commands as estimates, not confirmed hardware status. Don't silently power on, activate modes, or overwrite excluded devices.
+- Store stable device IDs separately from mutable display names; request selections and future scenes reference IDs. Keep all device controls independent. Treat sent commands as estimates, not confirmed hardware status. Don't silently power on, activate modes, or overwrite excluded devices.
 - No cloud service, database, authentication framework or UI library proliferation unless justified. Do not expose the ESP32 API to the Internet. Keep credentials, user IPs, tokens and private photographs out of tracked files, logs, screenshots and example configs.
 - Use strict TypeScript, explicit interfaces, validation at boundaries, consistent naming, and focused reusable modules. Prefer straightforward code over abstractions for hypothetical needs.
 - Use the existing package manager and lockfile, pin firmware dependency versions, and document exact build prerequisites. Never fabricate test results.

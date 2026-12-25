@@ -32,10 +32,10 @@ wavora/
 
 ## Boundaries
 - Firmware: radio driver, protocol encoder, device/command registry, serialized TX service, and Serial adapter. Separate pure frame logic from GPIO timing and hardware functions so native tests can inspect frame construction. Retain the proven five repetitions, frequencies, output power, pins, and gaps.
-- Device configuration (stable IDs, mutable names, groups, preferences): NVS is the authoritative persistent source for small settings. No per-slider-move flash writes. Separate desired configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
+- Device configuration (stable IDs, mutable names, preferences): NVS is proposed for small settings. No per-slider-move flash writes. Separate desired configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
 - State/sync: use the owner-observed 7/11-level counts and endpoint clamping. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated; calibration requires estimated power on and never changes power deliberately.
-- API contract later: GET health/devices, PATCH display name, POST explicit device actions and level targets, group/scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
-- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, responsive and accessible controls, fixed scenes, grouping/detach, renaming, exclusions, and global/individual controls. Use the same typed API contract for a clearly labeled mock transport and the on-device UI. Preserve power-only scenes and distinguish pending, offline, estimated, mixed, and unknown states without fabricating confirmation.
+- API contract later: GET health/devices, PATCH display name, POST explicit device actions, individual and selected-device targets, scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
+- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, accessible controls, independent lamp controls and exclusions for global level adjustments. Future fixed scenes can assign matching targets to both corners without linking them and lower brightness to the comparatively strong Spiral Lamp. Use the same typed API contract for the clearly labeled mock and the on-device UI; never fabricate confirmation.
 
 ## Estimated lighting state
 
@@ -70,6 +70,16 @@ A plan describes one dimension from one snapshot. Do not combine precomputed tem
 
 Full calibration uses at most **13 sends per floor lamp** or **21 for the strip**. Brightness-only calibration and a single target use at most **6 or 10**. A named **150 ms** gap is applied between sends, outside RF pulse loops. It worked during the [owner's 3C functional checks](handoff.md#owner-hardware-verification), but those checks do not prove long-duration reliability. The single caller blocks: for full calibration the gaps alone take up to 1.8 s or 3.0 s, plus the time for synchronous sends and any failure cleanup. There is no queue or concurrent execution.
 
+## Selected-device global targets
+
+3D adds a one-byte, request-scoped `DeviceSelection` keyed by stable IDs and a fixed-size batch result. No selection is stored after a request. Unselected lamps are neither inspected for eligibility nor touched; selected lamps that are estimated off or have unknown power are explicitly skipped. Every estimated-on lamp is preflighted for the requested dimension before RF starts. A refusal aborts the entire batch, while already-at-target devices are reported as no-ops.
+
+Ready devices run in registry order (right, left, Spiral, strip) through the individual executor and its per-step replanning. On the first failure, completed results and the failed device's successful-send count are retained; later ready devices are reported as not attempted. No automatic calibration, power change, retry, or rollback. Temperature changes still invalidate brightness estimates for the lamps that receive them. Master `a1`/`a0` do not use selection or eligibility filtering.
+
+A batch can send at most **28 commands** (6 + 6 + 6 + 10), each still using five RF frames. The 150 ms pacing also applies between sending devices, for at most **4.05 s of pacing** plus synchronous RF, radio operations and any failure cleanup. Serial handling resumes when the batch returns. The [owner's 3D functional checks](handoff.md#milestone-3d-verification-closeout) do not establish measured RF timing, actual light levels, or lamp acknowledgment. Intermittent startup Serial corruption remains unresolved.
+
+Sequential execution is intentional: one lamp finishes its target before the next begins. Interleaving individual adjustments across lamps could make future scene transitions look more coordinated while retaining serialized RF sends. 3D does not implement interleaving.
+
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. Serial and HTTP submit bounded requests; group commands are serialized, and queue saturation must be reported. Bound retries and never blindly repeat a relative adjustment.
@@ -79,8 +89,8 @@ Full calibration uses at most **13 sends per floor lamp** or **21 for the strip*
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
-3. **Local API and persistence:** 3A (capabilities and estimates), 3B (normalized planning), and **3C (individual calibration and target execution via developer Serial)** are complete. 3C passed host tests, owner IDE Verify, and owner-reported functional hardware checks. 3D has not started; local API, queues, persistence, mock contract tests, and LAN verification remain future work.
-4. UI mock: follow design system, implement fixed scenes, grouping/detach, rename, global/individual controls; owner reviews desktop and mobile screenshots.
+3. **Lighting control:** 3A (capabilities and estimates), 3B (normalized planning), 3C (individual calibration and execution), and **3D (selected-device targets) are complete**. 3D passed host tests, owner IDE Verify, and owner-reported functional hardware checks. **3E (fixed lighting scenes) is next**, before networking and the local API. Queues, persistence, mock contract tests, and LAN verification remain future work.
+4. UI mock: follow the design system with fixed scenes, renaming, independent lamp controls, and global adjustments with per-lamp exclusions; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.
 

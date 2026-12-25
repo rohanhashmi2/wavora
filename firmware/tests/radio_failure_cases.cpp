@@ -588,6 +588,156 @@ void serialLighting() {
   serial("r0");
 }
 
+void prepareBatchDevice(CommandService& service, DeviceId id) {
+  const bool strip = id == DeviceId::LedStrip;
+  const uint32_t address = static_cast<uint32_t>(findDeviceById(id)->address) << 8;
+  powerOn(service, id);
+  checkFullCalibration(service, id, strip ? 10 : 6, address | (strip ? 0x04 : 0x5E),
+                       address | (strip ? 0x04 : 0x82), address | (strip ? 0x0F : 0x3C));
+}
+
+void batchTargets() {
+  CommandService service;
+  const auto all = DeviceSelection::all();
+  for (const auto& device : kDevices) prepareBatchDevice(service, device.id);
+  size_t first = words.size();
+  auto gaps = lightingDelays;
+  expectSequence(28);
+  auto result = service.executeSelectedTargets(all, LightingDimension::Brightness, 100);
+  expect({});
+  assert(result.status == BatchStatus::Completed && result.count == 4);
+  for (size_t i = 0; i < result.count; ++i) {
+    const auto& item = result.devices[i];
+    const bool strip = i == 3;
+    assert(item.id == kDevices[i].id && item.status == BatchDeviceStatus::Completed);
+    assert(item.target.sentCount == (strip ? 10 : 6));
+    assert(service.estimatedState(item.id)->brightness == (strip ? 10 : 6));
+    const uint32_t word = (static_cast<uint32_t>(kDevices[i].address) << 8) | (strip ? 0x0D : 0x2F);
+    for (unsigned int step = 0; step < item.target.sentCount; ++step) assert(words.at(first++) == word);
+  }
+  assert(words.size() == first && lightingDelays == gaps + 27);
+  result = service.executeSelectedTargets(all, LightingDimension::Brightness, 100);
+  assert(result.status == BatchStatus::Completed && result.count == 4);
+  for (const auto& item : result.devices) assert(item.status == BatchDeviceStatus::AlreadyAtTarget);
+  assert(words.size() == first && lightingDelays == gaps + 27);
+
+  DeviceSelection selected;
+  assert(selected.add(DeviceId::LedStrip) && selected.add(DeviceId::CornerLeft));
+  assert(!selected.add(DeviceId::CornerLeft) && !selected.add(static_cast<DeviceId>(255)));
+  gaps = lightingDelays;
+  expectSequence(13);
+  result = service.executeSelectedTargets(selected, LightingDimension::Temperature, 80);
+  expect({});
+  assert(result.status == BatchStatus::Completed && result.count == 2);
+  assert(result.devices[0].id == DeviceId::CornerLeft && result.devices[0].target.sentCount == 5);
+  assert(result.devices[1].id == DeviceId::LedStrip && result.devices[1].target.sentCount == 8);
+  for (int i = 0; i < 5; ++i) assert(words.at(first++) == 0x9E0C77);
+  for (int i = 0; i < 8; ++i) assert(words.at(first++) == 0xBE5C05);
+  assert(words.size() == first && lightingDelays == gaps + 12);
+  assert(service.estimatedState(DeviceId::CornerLeft)->temperature == 5);
+  assert(service.estimatedState(DeviceId::LedStrip)->temperature == 8);
+  assert(service.estimatedState(DeviceId::CornerRight)->temperature == 0);
+  assert(service.estimatedState(DeviceId::Spiral)->temperature == 0);
+  assert(service.estimatedState(DeviceId::CornerRight)->brightness == 6);
+  assert(service.estimatedState(DeviceId::Spiral)->brightness == 6);
+}
+
+void batchPreflight() {
+  CommandService service;
+  const auto all = DeviceSelection::all();
+  const auto brightness = LightingDimension::Brightness;
+  expectSend();
+  assert(service.execute(DeviceId::CornerLeft, Action::Off).status == CommandStatus::Sent);
+  expect({});
+  auto result = service.executeSelectedTargets(all, brightness, 50);
+  assert(result.status == BatchStatus::NoEligibleDevices && result.count == 4);
+  assert(result.devices[0].status == BatchDeviceStatus::SkippedUnknownPower);
+  assert(result.devices[1].status == BatchDeviceStatus::SkippedOff);
+  assert(service.executeSelectedTargets(all, brightness, 101).status == BatchStatus::InvalidRequest);
+  assert(service.executeSelectedTargets(all, static_cast<LightingDimension>(255), 50).status == BatchStatus::InvalidRequest);
+  assert(service.executeSelectedTargets({}, brightness, 50).status == BatchStatus::InvalidRequest);
+
+  prepareBatchDevice(service, DeviceId::CornerRight);
+  powerOn(service, DeviceId::Spiral);
+  powerOn(service, DeviceId::LedStrip);
+  expectSend();
+  assert(service.execute(DeviceId::LedStrip, Action::Warmer).status == CommandStatus::Sent);
+  expect({});
+  const auto beforeWords = words.size();
+  const auto beforeDelays = lightingDelays;
+  result = service.executeSelectedTargets(all, brightness, 50);
+  assert(result.status == BatchStatus::PreflightRejected && result.count == 4);
+  assert(result.devices[0].status == BatchDeviceStatus::NotAttempted);
+  assert(result.devices[1].status == BatchDeviceStatus::SkippedOff);
+  assert(result.devices[2].status == BatchDeviceStatus::Rejected);
+  assert(result.devices[2].target.refusal == PlanStatus::NormalModeNotEstablished);
+  assert(result.devices[3].status == BatchDeviceStatus::Rejected);
+  assert(result.devices[3].target.refusal == PlanStatus::UnknownCurrentLevel);
+  assert(words.size() == beforeWords && lightingDelays == beforeDelays);
+  assert(service.estimatedState(DeviceId::CornerRight)->brightness == 0);
+}
+
+void batchInterrupted() {
+  for (const auto failure : {RadioOutcome::FailedBeforeEmission, RadioOutcome::Uncertain}) {
+    CommandService service;
+    for (const auto& device : kDevices) prepareBatchDevice(service, device.id);
+    const auto first = words.size();
+    const auto gaps = lightingDelays;
+    expectSequence(4, failure);
+    const auto result = service.executeSelectedTargets(DeviceSelection::all(), LightingDimension::Brightness, 50);
+    expect({});
+    assert(result.status == BatchStatus::Interrupted && result.count == 4);
+    assert(result.devices[0].status == BatchDeviceStatus::Completed && result.devices[0].target.sentCount == 3);
+    assert(result.devices[1].status == BatchDeviceStatus::Failed && result.devices[1].target.sentCount == 1);
+    assert(result.devices[1].target.lastCommand.radio.outcome == failure);
+    assert(result.devices[2].status == BatchDeviceStatus::NotAttempted);
+    assert(result.devices[3].status == BatchDeviceStatus::NotAttempted);
+    const bool uncertain = failure == RadioOutcome::Uncertain;
+    assert(words.size() == first + (uncertain ? 5 : 4) && lightingDelays == gaps + 4);
+    assert(service.estimatedState(DeviceId::CornerRight)->brightness == 3);
+    assert(service.estimatedState(DeviceId::CornerLeft)->brightness == (uncertain ? kUnknownNativeLevel : 1));
+    assert(service.estimatedState(DeviceId::Spiral)->brightness == 0);
+    assert(service.estimatedState(DeviceId::LedStrip)->brightness == 0);
+  }
+}
+
+void serialBatch() {
+  const auto submit = [](const std::string& line) {
+    Serial.input = line + '\n';
+    for (int i = 0; i < 3 && !Serial.input.empty(); ++i) loop();
+    assert(Serial.input.empty());
+  };
+  expect({});
+  for (const char* invalid : {"set a b 50 rR", "set a b 50 a", "set a b 50 rltsr", "set a b 50 r l",
+                              "set a b 50 rl ?", "set r b 50 rl", "set a b -1 rl", "set a t 101",
+                              "set a b 50 r/", "set a b 50 s\tt"}) submit(invalid);
+  submit(std::string(20, ' ') + "set a b 50 rl");  // 33 bytes before LF.
+  assert(words.empty());
+  serial("set a b 50");
+  expectSend();
+  serial("r1");
+  expectSend();
+  serial("l0");
+  expectSequence(13);
+  serial("cal r");
+  expect({});
+  submit(std::string(20, ' ') + "set a b 0 rl");  // Exactly 32 bytes before LF.
+  expectSequence(3);
+  serial(" SeT A B 50 LR\r");
+  expectSequence(5);
+  serial("set a t 80 rlt");
+  expect({});
+  serial("set a t 80");
+  serial("set a b 50");
+  expectSequence(0, RadioOutcome::Uncertain);
+  serial("set a t 100");
+  expectSequence(4);
+  serial("a1");
+  expectSequence(4);
+  serial("a0");
+  expect({});
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -658,6 +808,14 @@ int main(int argc, char** argv) {
       targetExecution();
     } else if (scenario == "serial-lighting") {
       serialLighting();
+    } else if (scenario == "batch-targets") {
+      batchTargets();
+    } else if (scenario == "batch-preflight") {
+      batchPreflight();
+    } else if (scenario == "batch-interrupted") {
+      batchInterrupted();
+    } else if (scenario == "serial-batch") {
+      serialBatch();
     } else if (scenario == "serial-lines") {
       serialLines();
     } else if (scenario == "serial-fragments") {

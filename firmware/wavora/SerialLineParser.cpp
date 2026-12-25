@@ -51,7 +51,7 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   const bool brightness = matches(dimension, "b");
   if (!brightness && !matches(dimension, "t")) return invalid;
   const Token number = takeToken(cursor, end);
-  if (cursor != end || number.size == 0 || number.size > 3) return invalid;
+  if (number.size == 0 || number.size > 3) return invalid;
   unsigned int percent = 0;
   for (size_t i = 0; i < number.size; ++i) {
     const uint8_t digit = number.start[i];
@@ -59,8 +59,19 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
     percent = 10 * percent + (digit - '0');
   }
   if (percent > 100) return invalid;
+  DeviceSelection selection;
+  if (device == 'a') {
+    const Token keys = takeToken(cursor, end);
+    if (keys.size > kDeviceCount) return invalid;
+    if (keys.size == 0) selection = DeviceSelection::all();
+    for (size_t i = 0; i < keys.size; ++i) {
+      const Device* selected = findDeviceBySerialKey(lowercase(keys.start[i]));
+      if (selected == nullptr || !selection.add(selected->id)) return invalid;
+    }
+  }
+  if (cursor != end) return invalid;
   return {brightness ? SerialLineKind::SetBrightness : SerialLineKind::SetTemperature,
-          device, 0, static_cast<uint8_t>(percent)};
+          device, 0, static_cast<uint8_t>(percent), selection};
 }
 
 }  // namespace
