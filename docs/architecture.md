@@ -50,6 +50,18 @@ All fields start unknown. Known native indices are zero-based: dimmest to bright
 
 No commands establish an absolute native level in this milestone; non-unknown level inputs are explicit host test fixtures. No calibration or resynchronization is sent. The original handheld remotes, missed packets, or lamp restarts can make estimates stale. None of these states represent lamp acknowledgment.
 
+## Normalized targets and relative plans
+
+Milestone 3B adds a pure C++11 `LightingPlanner`, not an execution path. For a capability with `N` levels, let `span = N - 1`. An integer percentage `p` maps to `(p * span + 50) / 100`; a native index `i` maps back to `(100 * i + span / 2) / span`. All divisions are integer divisions. Both mappings round to the nearest integer, with exact halves rounded toward the higher value. They reject percentages outside `0–100`, indices outside `0–(N - 1)`, and counts outside `2–255`, without changing the output. The installed devices have 7 or 11 levels, and every native index for those counts round-trips through its canonical percentage. Arbitrary percentages are quantized, and larger hypothetical counts need not round-trip through integer percentages.
+
+Brightness 0% means minimum brightness, not power off; 100% means maximum. Temperature 0% means warmest; 100% means coolest. Neither percentage represents measured lumens, calibrated Kelvin, or uniform physical increments.
+
+`planLightingTarget(capabilities, estimate, dimension, percent)` returns a status, mapped target, relative action, and invocation count. It rejects invalid dimensions, percentages, or counts first, then unsupported relative control. Valid supported requests require estimated power on, estimated normal mode, and a known in-range index, in that order. Out-of-range estimates are treated as unknown. Only a ready plan carries an action and a nonzero count. An already-at-target result carries zero commands; invalid and unsupported requests have no mapped target in the result.
+
+Increasing brightness selects `Brighter`, decreasing selects `Dimmer`; increasing the temperature index selects `Cooler`, decreasing selects `Warmer`. The count is the absolute index difference, at most six or ten invocations for the installed lamps. It is not the five RF frame repetitions within each existing send. This module never executes a plan or mutates its input state, and it does not power on, exit night mode, calibrate, or retry.
+
+A plan describes one dimension from one snapshot. Do not combine precomputed temperature and brightness plans: under 3A, a temperature change invalidates brightness, consistent with the owner-observed Spiral behavior. Future execution must use the current estimates after each outcome. The current firmware has no path to establish an absolute native level from an unknown one, so host fixtures demonstrate ready plans without claiming physical calibration.
+
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. Serial and HTTP submit bounded requests; group commands are serialized, and queue saturation must be reported. Bound retries and never blindly repeat a relative adjustment.
@@ -59,7 +71,7 @@ No commands establish an absolute native level in this milestone; non-unknown le
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
-3. **Local API and persistence:** 3A adds device capabilities and estimated state. Local API, queues, persistence, mock contract tests, and LAN verification have not started.
+3. **Local API and persistence:** 3A adds device capabilities and estimated state; 3B adds normalized targets and bounded relative planning. Plan execution, local API, queues, persistence, mock contract tests, and LAN verification have not started.
 4. UI mock: follow design system, implement fixed scenes, grouping/detach, rename, global/individual controls; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.
