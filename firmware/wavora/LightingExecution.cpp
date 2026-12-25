@@ -14,6 +14,11 @@ bool validStepCount(uint8_t levels) {
   return levels >= 2 && levels - 1 <= kMaxAdjustmentSteps;
 }
 
+bool validTemperaturePreference(TemperaturePreference temperature) {
+  return temperature == TemperaturePreference::Warm || temperature == TemperaturePreference::Neutral ||
+    temperature == TemperaturePreference::Cool;
+}
+
 bool sendStep(CommandService& service, DeviceId id, Action action, ExecutionResult& result) {
   if (result.sentCount != 0) delay(kLightingInterCommandDelayMs);
   result.lastCommand = service.execute(id, action);
@@ -191,12 +196,103 @@ BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, Li
   return batch;
 }
 
+BatchResult CommandService::setTemperaturePreference(TemperaturePreference temperature, DeviceSelection selection) {
+  BatchResult batch{};
+  batch.status = BatchStatus::InvalidRequest;
+  if (!validTemperaturePreference(temperature) || selection.empty()) return batch;
+
+  const auto percent = static_cast<uint8_t>(temperature);
+  struct BrightnessSnapshot {
+    uint8_t native;
+    uint8_t percent;
+  };
+  BrightnessSnapshot brightness[kDeviceCount]{};
+  bool eligible = false;
+  bool refused = false;
+  for (const auto& device : kDevices) {
+    if (!selection.contains(device.id)) continue;
+    const size_t i = batch.count++;
+    auto& item = batch.devices[i];
+    item.id = device.id;
+    item.status = BatchDeviceStatus::NotAttempted;
+    const auto& estimate = *estimatedState(device.id);
+    if (estimate.power != EstimatedPower::On) {
+      item.status = estimate.power == EstimatedPower::Off
+        ? BatchDeviceStatus::SkippedOff : BatchDeviceStatus::SkippedUnknownPower;
+      continue;
+    }
+
+    eligible = true;
+    const auto& caps = device.capabilities;
+    const auto plan = planExecutableTarget(caps, estimate, LightingDimension::Temperature, percent);
+    if (plan.status == PlanStatus::AlreadyAtTarget) {
+      item.status = BatchDeviceStatus::AlreadyAtTarget;
+      continue;
+    }
+
+    PlanStatus status = plan.status;
+    if (status == PlanStatus::Ready) {
+      // Capture the native level before any transmission. Verify that the
+      // existing normalized executor can target that exact native index.
+      auto& snapshot = brightness[i];
+      snapshot.native = estimate.brightness;
+      uint8_t roundTrip;
+      if (!caps.relativeBrightness) {
+        status = PlanStatus::UnsupportedCapability;
+      } else if (!validStepCount(caps.brightnessLevels)) {
+        status = PlanStatus::InvalidRequest;
+      } else if (!nativeLevelToPercent(snapshot.native, caps.brightnessLevels, snapshot.percent)) {
+        status = PlanStatus::UnknownCurrentLevel;
+      } else if (!percentToNativeLevel(snapshot.percent, caps.brightnessLevels, roundTrip) ||
+                 roundTrip != snapshot.native) {
+        status = PlanStatus::InvalidRequest;
+      } else if (resolver_.prepare(device, plan.action).status != PrepareStatus::Ready ||
+                 resolver_.prepare(device, Action::Dimmer).status != PrepareStatus::Ready ||
+                 (snapshot.native != 0 && resolver_.prepare(device, Action::Brighter).status != PrepareStatus::Ready)) {
+        status = PlanStatus::UnsupportedCapability;
+      }
+    }
+    if (status != PlanStatus::Ready) {
+      item.status = BatchDeviceStatus::Rejected;
+      item.target = rejected(status);
+      refused = true;
+    }
+  }
+  if (refused) {
+    batch.status = BatchStatus::PreflightRejected;
+    return batch;
+  }
+
+  bool priorSent = false;
+  for (size_t i = 0; i < batch.count; ++i) {
+    auto& item = batch.devices[i];
+    if (item.status != BatchDeviceStatus::NotAttempted) continue;
+    const auto& device = *findDeviceById(item.id);
+    auto& execution = item.target;
+    execution = {ExecutionStatus::Completed, PlanStatus::Ready, 0, {}};
+    if (priorSent) delay(kLightingInterCommandDelayMs);
+    // Both phases use one counter so pacing and failure reporting carry across phases.
+    if (!runTarget(device, LightingDimension::Temperature, percent, execution) ||
+        (estimatedState(item.id)->brightness >= device.capabilities.brightnessLevels &&
+         !calibrateEndpoint(item.id, Action::Dimmer, device.capabilities.brightnessLevels - 1, execution)) ||
+        !runTarget(device, LightingDimension::Brightness, brightness[i].percent, execution)) {
+      item.status = BatchDeviceStatus::Failed;
+      batch.status = BatchStatus::Interrupted;
+      return batch;
+    }
+    item.status = BatchDeviceStatus::Completed;
+    priorSent = priorSent || execution.sentCount != 0;
+  }
+  temperaturePreference_ = temperature;
+  batch.status = eligible ? BatchStatus::Completed : BatchStatus::NoEligibleDevices;
+  return batch;
+}
+
 SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temperature) {
   SceneResult result{};
   result.status = SceneStatus::InvalidRequest;
   const Scene* scene = findScene(id);
-  if (scene == nullptr || (temperature != TemperaturePreference::Warm &&
-      temperature != TemperaturePreference::Neutral && temperature != TemperaturePreference::Cool)) return result;
+  if (scene == nullptr || !validTemperaturePreference(temperature)) return result;
   const auto percent = static_cast<uint8_t>(temperature);
   uint8_t brightnessIndices[kDeviceCount]{};
   uint8_t temperatureIndices[kDeviceCount]{};

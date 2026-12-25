@@ -147,14 +147,7 @@ static void reportExecution(const char* operation, const wavora::ExecutionResult
   }
 }
 
-static void reportBatch(const wavora::BatchResult& batch) {
-  switch (batch.status) {
-    case BatchStatus::InvalidRequest: Serial.println("Invalid selected target."); break;
-    case BatchStatus::NoEligibleDevices: Serial.println("No selected devices estimated on."); break;
-    case BatchStatus::PreflightRejected: Serial.println("Selected target refused in preflight; no commands sent."); break;
-    case BatchStatus::Completed: Serial.println("Selected target complete (estimated; not acknowledged)."); break;
-    case BatchStatus::Interrupted: Serial.println("Selected target interrupted; remaining commands stopped."); break;
-  }
+static void reportBatchDevices(const wavora::BatchResult& batch, const char* operation) {
   for (size_t i = 0; i < batch.count; ++i) {
     const auto& result = batch.devices[i];
     Serial.printf("%s: ", findDeviceById(result.id)->name);
@@ -166,10 +159,42 @@ static void reportBatch(const wavora::BatchResult& batch) {
       case BatchDeviceStatus::Rejected:
       case BatchDeviceStatus::Completed:
       case BatchDeviceStatus::Failed:
-        reportExecution("Target", result.target);
+        reportExecution(operation, result.target);
         break;
     }
   }
+}
+
+static void reportBatch(const wavora::BatchResult& batch) {
+  switch (batch.status) {
+    case BatchStatus::InvalidRequest: Serial.println("Invalid selected target."); break;
+    case BatchStatus::NoEligibleDevices: Serial.println("No selected devices estimated on."); break;
+    case BatchStatus::PreflightRejected: Serial.println("Selected target refused in preflight; no commands sent."); break;
+    case BatchStatus::Completed: Serial.println("Selected target complete (estimated; not acknowledged)."); break;
+    case BatchStatus::Interrupted: Serial.println("Selected target interrupted; remaining commands stopped."); break;
+  }
+  reportBatchDevices(batch, "Target");
+}
+
+static void reportTemperaturePreference() {
+  const auto preference = commands.temperaturePreference();
+  const char* name = preference == TemperaturePreference::Warm ? "Warm"
+    : preference == TemperaturePreference::Neutral ? "Neutral" : "Cool";
+  Serial.printf("Selected temperature preference: %s (%u%%); not a lamp state.\n",
+                name, static_cast<unsigned int>(preference));
+}
+
+static void handleTemperaturePreference(const wavora::SerialLine& line) {
+  const auto batch = commands.setTemperaturePreference(line.temperature, line.selection);
+  switch (batch.status) {
+    case BatchStatus::InvalidRequest: Serial.println("Invalid temperature preference request."); break;
+    case BatchStatus::NoEligibleDevices: Serial.println("No selected devices estimated on; preference updated only."); break;
+    case BatchStatus::PreflightRejected: Serial.println("Temperature refused in preflight; no commands sent."); break;
+    case BatchStatus::Completed: Serial.println("Temperature request complete (estimated; not acknowledged)."); break;
+    case BatchStatus::Interrupted: Serial.println("Temperature request interrupted; lamps may differ from preference."); break;
+  }
+  reportBatchDevices(batch, "Temperature");
+  reportTemperaturePreference();
 }
 
 static void handleLightingRequest(const wavora::SerialLine& line) {
@@ -237,6 +262,12 @@ static void handleSerialLine(const SerialLine& line) {
       return;
     case SerialLineKind::Scene:
       handleScene(line.scene);
+      return;
+    case SerialLineKind::QueryTemperaturePreference:
+      reportTemperaturePreference();
+      return;
+    case SerialLineKind::SetTemperaturePreference:
+      handleTemperaturePreference(line);
       return;
     case SerialLineKind::InvalidLength:
       Serial.println("Enter a two-character command.");

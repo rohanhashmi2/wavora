@@ -30,6 +30,17 @@ bool matches(Token token, const char* word) {
   return word[token.size] == '\0';
 }
 
+bool parseSelection(const uint8_t*& cursor, const uint8_t* end, DeviceSelection& selection) {
+  const Token keys = takeToken(cursor, end);
+  if (cursor != end || keys.size > kDeviceCount) return false;
+  if (keys.size == 0) selection = DeviceSelection::all();
+  for (size_t i = 0; i < keys.size; ++i) {
+    const Device* selected = findDeviceBySerialKey(lowercase(keys.start[i]));
+    if (selected == nullptr || !selection.add(selected->id)) return false;
+  }
+  return true;
+}
+
 SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   const Token verb = takeToken(cursor, end);
   const SerialLine invalid{SerialLineKind::InvalidExtended, 0, 0, 0};
@@ -38,6 +49,19 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
     if (cursor != end) return invalid;
     const Scene* scene = findSceneByKey(key.start, key.size);
     return scene == nullptr ? invalid : SerialLine{SerialLineKind::Scene, 0, 0, 0, {}, scene->id};
+  }
+  if (matches(verb, "temp")) {
+    const Token key = takeToken(cursor, end);
+    if (key.size == 0) return {SerialLineKind::QueryTemperaturePreference, 0, 0, 0};
+    TemperaturePreference temperature;
+    if (matches(key, "warm")) temperature = TemperaturePreference::Warm;
+    else if (matches(key, "neutral")) temperature = TemperaturePreference::Neutral;
+    else if (matches(key, "cool")) temperature = TemperaturePreference::Cool;
+    else return invalid;
+
+    DeviceSelection selection;
+    if (!parseSelection(cursor, end, selection)) return invalid;
+    return {SerialLineKind::SetTemperaturePreference, 0, 0, 0, selection, SceneId::Invalid, temperature};
   }
   const bool state = matches(verb, "state");
   const bool calibrate = matches(verb, "cal");
@@ -66,15 +90,7 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   }
   if (percent > 100) return invalid;
   DeviceSelection selection;
-  if (device == 'a') {
-    const Token keys = takeToken(cursor, end);
-    if (keys.size > kDeviceCount) return invalid;
-    if (keys.size == 0) selection = DeviceSelection::all();
-    for (size_t i = 0; i < keys.size; ++i) {
-      const Device* selected = findDeviceBySerialKey(lowercase(keys.start[i]));
-      if (selected == nullptr || !selection.add(selected->id)) return invalid;
-    }
-  }
+  if (device == 'a' && !parseSelection(cursor, end, selection)) return invalid;
   if (cursor != end) return invalid;
   return {brightness ? SerialLineKind::SetBrightness : SerialLineKind::SetTemperature,
           device, 0, static_cast<uint8_t>(percent), selection};

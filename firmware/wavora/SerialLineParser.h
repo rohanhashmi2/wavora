@@ -7,20 +7,22 @@ namespace wavora {
 
 enum class SerialLineKind : uint8_t {
   Pending, Menu, Command, State, Calibrate, CalibrateBrightness, SetBrightness, SetTemperature,
-  Scene, InvalidLength, InvalidByte, InvalidExtended, TooLong
+  Scene, QueryTemperaturePreference, SetTemperaturePreference, InvalidLength, InvalidByte, InvalidExtended, TooLong
 };
 
 struct SerialLine {
   SerialLine(SerialLineKind kind, char device, char action, uint8_t percent, DeviceSelection selection = {},
-             SceneId scene = SceneId::Invalid)
-    : kind(kind), device(device), action(action), percent(percent), selection(selection), scene(scene) {}
+             SceneId scene = SceneId::Invalid, TemperaturePreference temperature = TemperaturePreference::Warm)
+    : kind(kind), device(device), action(action), percent(percent), selection(selection), scene(scene),
+      temperature(temperature) {}
 
   SerialLineKind kind;
   char device;
   char action;
   uint8_t percent;  // Only for SetBrightness and SetTemperature.
-  DeviceSelection selection;  // Only for set a.
+  DeviceSelection selection;  // For set a and temp with a preference.
   SceneId scene;  // Only for scene commands.
+  TemperaturePreference temperature;  // Only for SetTemperaturePreference.
 };
 
 class SerialLineParser {

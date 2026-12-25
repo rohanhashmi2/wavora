@@ -924,6 +924,236 @@ void serialScenes() {
   serial("state r");
 }
 
+DeviceSelection only(DeviceId id) {
+  DeviceSelection selection;
+  assert(selection.add(id));
+  return selection;
+}
+
+void temperatureLevels() {
+  for (const auto& device : kDevices) {
+    CommandService service;
+    const auto id = device.id;
+    const auto selection = only(id);
+    const bool strip = id == DeviceId::LedStrip;
+    const unsigned int span = strip ? 10 : 6;
+    const uint32_t base = static_cast<uint32_t>(device.address) << 8;
+    prepareBatchDevice(service, id);
+    for (unsigned int brightness = 0; brightness <= span; ++brightness) {
+      if (brightness != 0) {
+        expectSend();
+        assert(service.execute(id, Action::Brighter).status == CommandStatus::Sent);
+      }
+      for (const auto preference : {TemperaturePreference::Neutral, TemperaturePreference::Cool,
+                                    TemperaturePreference::Warm}) {
+        const bool warmer = preference == TemperaturePreference::Warm;
+        const auto first = words.size();
+        const auto gaps = lightingDelays;
+        const unsigned int tempSteps = warmer ? span : span / 2;
+        const unsigned int sends = tempSteps + span + brightness;
+        expectSequence(sends);
+        const auto batch = service.setTemperaturePreference(preference, selection);
+        expect({});
+        assert(batch.status == BatchStatus::Completed && batch.count == 1 && batch.devices[0].id == id);
+        assert(batch.devices[0].status == BatchDeviceStatus::Completed && batch.devices[0].target.sentCount == sends);
+        assert(lightingDelays == gaps + sends - 1 && words.size() == first + sends);
+        const auto temperatureWord = base | (warmer ? (strip ? 0x04 : 0x82) : (strip ? 0x05 : 0x77));
+        for (unsigned int i = 0; i < sends; ++i) {
+          assert(words[first + i] == (i < tempSteps ? temperatureWord :
+                 i < tempSteps + span ? base | (strip ? 0x0F : 0x3C) : base | (strip ? 0x0D : 0x2F)));
+        }
+        const auto& state = *service.estimatedState(id);
+        assert(state.power == EstimatedPower::On && state.mode == EstimatedMode::Normal);
+        assert(state.brightness == brightness);
+        assert(state.temperature == (warmer ? 0 : preference == TemperaturePreference::Neutral ? span / 2 : span));
+        assert(service.temperaturePreference() == preference);
+      }
+    }
+  }
+}
+
+void temperatureSelection() {
+  CommandService service;
+  const auto all = DeviceSelection::all();
+  const auto right = DeviceId::CornerRight;
+  const auto left = DeviceId::CornerLeft;
+  const auto spiral = DeviceId::Spiral;
+  const auto strip = DeviceId::LedStrip;
+  const auto neutral = TemperaturePreference::Neutral;
+  const auto cool = TemperaturePreference::Cool;
+  assert(service.temperaturePreference() == TemperaturePreference::Warm);
+  expect({});
+  assert(service.setTemperaturePreference(static_cast<TemperaturePreference>(1), all).status == BatchStatus::InvalidRequest);
+  assert(service.setTemperaturePreference(neutral, {}).status == BatchStatus::InvalidRequest);
+  assert(service.temperaturePreference() == TemperaturePreference::Warm);
+  auto batch = service.setTemperaturePreference(cool, all);
+  assert(batch.status == BatchStatus::NoEligibleDevices && batch.count == 4 && words.empty() && lightingDelays == 0);
+  assert(service.temperaturePreference() == cool);
+  for (const auto& item : batch.devices) assert(item.status == BatchDeviceStatus::SkippedUnknownPower);
+
+  prepareBatchDevice(service, right);
+  prepareBatchDevice(service, strip);
+  expectSend();
+  assert(service.execute(left, Action::Off).status == CommandStatus::Sent);
+  auto selection = only(right);
+  assert(selection.add(left) && selection.add(spiral));
+  expectSequence(9);
+  batch = service.setTemperaturePreference(neutral, selection);
+  expect({});
+  assert(batch.status == BatchStatus::Completed && batch.count == 3 && service.temperaturePreference() == neutral);
+  assert(batch.devices[0].id == right && batch.devices[0].status == BatchDeviceStatus::Completed);
+  assert(batch.devices[1].id == left && batch.devices[1].status == BatchDeviceStatus::SkippedOff);
+  assert(batch.devices[2].id == spiral && batch.devices[2].status == BatchDeviceStatus::SkippedUnknownPower);
+  assert(service.estimatedState(right)->temperature == 3);
+  assert(service.estimatedState(left)->power == EstimatedPower::Off);
+  assert(service.estimatedState(spiral)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(strip)->power == EstimatedPower::On && service.estimatedState(strip)->temperature == 0);
+  assert(service.estimatedState(strip)->brightness == 0);
+
+  // An ordinary temperature target invalidates brightness; a matching preference still needs no RF.
+  expectSequence(3);
+  assert(service.executeTarget(right, LightingDimension::Temperature, 100).status == ExecutionStatus::Completed);
+  expect({});
+  assert(service.estimatedState(right)->brightness == kUnknownNativeLevel);
+  const auto first = words.size();
+  batch = service.setTemperaturePreference(cool, only(right));
+  assert(batch.status == BatchStatus::Completed && batch.devices[0].status == BatchDeviceStatus::AlreadyAtTarget);
+  assert(service.temperaturePreference() == cool && words.size() == first);
+  assert(service.estimatedState(right)->brightness == kUnknownNativeLevel);
+
+  // The earlier right-only scope does not exclude the strip from scene activation.
+  expectSequence(27);
+  const auto scene = service.activateScene(SceneId::Movie);
+  expect({});
+  assert(scene.status == SceneStatus::Completed && scene.devices[3].execution.sentCount == 25);
+  assert(service.estimatedState(right)->power == EstimatedPower::Off);
+  assert(service.estimatedState(strip)->temperature == 10 && service.estimatedState(strip)->brightness == 5);
+  assert(service.temperaturePreference() == cool);
+}
+
+void temperaturePreflight() {
+  CommandService service;
+  const auto right = DeviceId::CornerRight;
+  const auto left = DeviceId::CornerLeft;
+  const auto spiral = DeviceId::Spiral;
+  const auto strip = DeviceId::LedStrip;
+  prepareBatchDevice(service, right);
+  prepareBatchDevice(service, left);
+  powerOn(service, spiral);
+  powerOn(service, strip);
+  expectSequence(3);
+  assert(service.execute(left, Action::Cooler).status == CommandStatus::Sent);
+  assert(service.execute(spiral, Action::Cycle).status == CommandStatus::Sent);
+  assert(service.execute(strip, Action::Night).status == CommandStatus::Sent);
+  expect({});
+  const auto first = words.size();
+  const auto gaps = lightingDelays;
+  const auto batch = service.setTemperaturePreference(TemperaturePreference::Cool, DeviceSelection::all());
+  assert(batch.status == BatchStatus::PreflightRejected && batch.count == 4);
+  assert(batch.devices[0].status == BatchDeviceStatus::NotAttempted);
+  for (size_t i = 1; i < 4; ++i) assert(batch.devices[i].status == BatchDeviceStatus::Rejected);
+  assert(batch.devices[1].target.refusal == PlanStatus::UnknownCurrentLevel);  // Missing brightness only.
+  assert(batch.devices[2].target.refusal == PlanStatus::UnknownCurrentLevel);  // Missing temperature.
+  assert(batch.devices[3].target.refusal == PlanStatus::NormalModeNotEstablished);
+  assert(words.size() == first && lightingDelays == gaps);
+  assert(service.temperaturePreference() == TemperaturePreference::Warm);
+  assert(service.estimatedState(right)->temperature == 0 && service.estimatedState(right)->brightness == 0);
+}
+
+void temperatureInterruption() {
+  for (const unsigned int leftSent : {2u, 8u, 13u}) {
+    for (const auto outcome : {RadioOutcome::FailedBeforeEmission, RadioOutcome::Uncertain}) {
+      CommandService service;
+      const auto all = DeviceSelection::all();
+      const auto left = DeviceId::CornerLeft;
+      assert(service.setTemperaturePreference(TemperaturePreference::Neutral, all).status == BatchStatus::NoEligibleDevices);
+      for (const auto& device : kDevices) prepareBatchDevice(service, device.id);
+      expectSequence(3);
+      assert(service.executeTarget(left, LightingDimension::Brightness, 50).status == ExecutionStatus::Completed);
+      const auto first = words.size();
+      const auto gaps = lightingDelays;
+      // Right finishes (12); left fails in temperature, homing, or brightness restoration.
+      expectSequence(12 + leftSent, outcome);
+      const auto batch = service.setTemperaturePreference(TemperaturePreference::Cool, all);
+      expect({});
+      assert(batch.status == BatchStatus::Interrupted && batch.count == 4);
+      assert(batch.devices[0].status == BatchDeviceStatus::Completed && batch.devices[0].target.sentCount == 12);
+      const auto& failed = batch.devices[1];
+      assert(failed.status == BatchDeviceStatus::Failed && failed.target.sentCount == leftSent);
+      assert(failed.target.lastCommand.action == (leftSent == 2 ? Action::Cooler :
+                                                leftSent == 8 ? Action::Dimmer : Action::Brighter));
+      assert(failed.target.lastCommand.radio.outcome == outcome);
+      assert(batch.devices[2].status == BatchDeviceStatus::NotAttempted);
+      assert(batch.devices[3].status == BatchDeviceStatus::NotAttempted);
+      const bool uncertain = outcome == RadioOutcome::Uncertain;
+      assert(words.size() == first + 12 + leftSent + (uncertain ? 1 : 0) && lightingDelays == gaps + 12 + leftSent);
+      assert(service.temperaturePreference() == TemperaturePreference::Neutral);
+      const auto& rightState = *service.estimatedState(DeviceId::CornerRight);
+      assert(rightState.temperature == 6 && rightState.brightness == 0 && rightState.power == EstimatedPower::On);
+      const auto& state = *service.estimatedState(left);
+      assert(state.temperature == (uncertain ? kUnknownNativeLevel : leftSent == 2 ? 2 : 6));
+      assert(state.brightness == (uncertain || leftSent != 13 ? kUnknownNativeLevel : 1));
+      assert(state.power == (uncertain ? EstimatedPower::Unknown : EstimatedPower::On));
+      for (const auto id : {DeviceId::Spiral, DeviceId::LedStrip}) {
+        const auto& later = *service.estimatedState(id);
+        assert(later.power == EstimatedPower::On && later.temperature == 0 && later.brightness == 0);
+      }
+    }
+  }
+}
+
+void temperatureMaximum() {
+  CommandService service;
+  for (const auto& device : kDevices) {
+    prepareBatchDevice(service, device.id);
+    expectSequence(device.id == DeviceId::LedStrip ? 10 : 6);
+    assert(service.executeTarget(device.id, LightingDimension::Brightness, 100).status == ExecutionStatus::Completed);
+  }
+  const auto first = words.size();
+  const auto gaps = lightingDelays;
+  expectSequence(84);
+  const auto batch = service.setTemperaturePreference(TemperaturePreference::Cool, DeviceSelection::all());
+  expect({});
+  assert(batch.status == BatchStatus::Completed && batch.count == 4);
+  assert(words.size() == first + 84 && lightingDelays == gaps + 83);
+  for (const auto& item : batch.devices) {
+    const int span = item.id == DeviceId::LedStrip ? 10 : 6;
+    assert(item.status == BatchDeviceStatus::Completed && item.target.sentCount == 3 * span);
+    assert(service.estimatedState(item.id)->brightness == span && service.estimatedState(item.id)->temperature == span);
+  }
+}
+
+void serialTemperature() {
+  const auto submit = [](const std::string& line) {
+    Serial.input = line + '\n';
+    for (int i = 0; i < 3 && !Serial.input.empty(); ++i) loop();
+    assert(Serial.input.empty());
+  };
+  expect({});
+  serial("temp");
+  submit(std::string(28, ' ') + "temp");  // Exactly 32 bytes before LF.
+  for (const auto* invalid : {"temp 50", "temp r", "temp warm a", "temp neutral rr", "temp cool rLr",
+                              "temp cool r l", "temp warm l x", "temp cool rlstx", "temp\tcool"}) submit(invalid);
+  submit(std::string(20, ' ') + "temp neutral rl");  // Over the 32-byte input bound.
+  assert(words.empty());
+  submit(" TeMp   NeUtRaL \r");
+  expectSequence(35);
+  serial("scene movie");  // From unknown: three OFF sends, strip reaches Neutral at brightness 50%.
+  expect({});
+  serial("state t");
+  serial("temp cool rl");  // Both corners estimated off; setting applies to later scenes only.
+  serial("state t");
+  expectSequence(20);
+  serial("temp warm t");
+  expectSequence(0, RadioOutcome::FailedBeforeEmission);
+  serial("temp cool");
+  expectSend();
+  serial("tc");  // Direct temperature change leaves brightness unknown.
+  expect({});
+  serial("temp cool");
+  serial("temp");
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -1010,6 +1240,18 @@ int main(int argc, char** argv) {
       sceneInterruption();
     } else if (scenario == "serial-scenes") {
       serialScenes();
+    } else if (scenario == "temperature-levels") {
+      temperatureLevels();
+    } else if (scenario == "temperature-selection") {
+      temperatureSelection();
+    } else if (scenario == "temperature-preflight") {
+      temperaturePreflight();
+    } else if (scenario == "temperature-interruption") {
+      temperatureInterruption();
+    } else if (scenario == "temperature-maximum") {
+      temperatureMaximum();
+    } else if (scenario == "serial-temperature") {
+      serialTemperature();
     } else if (scenario == "serial-lines") {
       serialLines();
     } else if (scenario == "serial-fragments") {

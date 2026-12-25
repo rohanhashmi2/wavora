@@ -141,6 +141,11 @@ SERIAL_COUNTS = {
                       "serial: Invalid character in command.": 1,
                       "serial: Command line too long.": 1,
                       "serial: Scene Movie complete (estimated; not acknowledged).": 2},
+    "serial-temperature": {"serial: Invalid lighting request.": 8,
+                           "serial: Invalid character in command.": 1,
+                           "serial: Command line too long.": 1,
+                           "serial: No selected devices estimated on; preference updated only.": 2,
+                           "serial: Temperature request complete (estimated; not acknowledged).": 1},
 }
 
 LIGHTING_CASES = {
@@ -225,6 +230,39 @@ SCENE_CASES = {
 }
 
 
+TEMPERATURE_CASES = {
+    "temperature-levels": (),
+    "temperature-selection": (),
+    "temperature-preflight": (),
+    "temperature-interruption": (),
+    "temperature-maximum": (),
+    "serial-temperature": (
+        "Selected temperature preference: Warm (0%); not a lamp state.",
+        "No selected devices estimated on; preference updated only.",
+        "Corner Right: serial: skipped; power unknown.",
+        "Selected temperature preference: Neutral (50%); not a lamp state.",
+        "Scene Movie complete (estimated; not acknowledged).",
+        "Brightness: estimated 50% (native 5/10)",
+        "Temperature: estimated 50% (native 5/10)",
+        "No selected devices estimated on; preference updated only.",
+        "Corner Right: serial: skipped; estimated off.",
+        "Selected temperature preference: Cool (100%); not a lamp state.",
+        "Temperature: estimated 50% (native 5/10)",
+        "Temperature request complete (estimated; not acknowledged).",
+        "LED Strip: serial: Temperature complete (estimated; not acknowledged): 20 commands sent.",
+        "Selected temperature preference: Warm (0%); not a lamp state.",
+        "Temperature request interrupted; lamps may differ from preference.",
+        "LED Strip: serial: Radio error: -22",
+        "Selected temperature preference: Warm (0%); not a lamp state.",
+        "LED Strip -> Cooler | 0xBE5C05",
+        "Temperature refused in preflight; no commands sent.",
+        "LED Strip: serial: Temperature refused: estimated level is unknown; calibrate explicitly.",
+        "Selected temperature preference: Warm (0%); not a lamp state.",
+        "Selected temperature preference: Warm (0%); not a lamp state.",
+    ),
+}
+
+
 def main():
     tests = Path(__file__).resolve().parent
     sketch = tests.parent / "wavora"
@@ -249,7 +287,7 @@ def main():
             check=True,
         )
         for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
-                                   *BATCH_CASES.items(), *SCENE_CASES.items()):
+                                   *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items()):
             run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
@@ -273,6 +311,7 @@ def main():
         print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")
         print(f"Selected target checks passed: {len(BATCH_CASES)} scenarios")
         print(f"Fixed scene checks passed: {len(SCENE_CASES)} scenarios")
+        print(f"Temperature preference checks passed: {len(TEMPERATURE_CASES)} scenarios")
 
 
 if __name__ == "__main__":

@@ -81,7 +81,11 @@ class CommandService {
   ExecutionResult calibrate(DeviceId id, CalibrationKind kind);
   ExecutionResult executeTarget(DeviceId id, LightingDimension dimension, int percent);
   BatchResult executeSelectedTargets(DeviceSelection selection, LightingDimension dimension, int percent);
-  SceneResult activateScene(SceneId id, TemperaturePreference temperature = TemperaturePreference::Warm);
+  TemperaturePreference temperaturePreference() const { return temperaturePreference_; }
+  BatchResult setTemperaturePreference(TemperaturePreference temperature, DeviceSelection selection);
+  SceneResult activateScene(SceneId id) { return activateScene(id, temperaturePreference_); }
+  // An explicit override affects this activation only.
+  SceneResult activateScene(SceneId id, TemperaturePreference temperature);
 
  private:
   CommandResult executeDevice(const Device& device, Action action);
@@ -91,6 +95,7 @@ class CommandService {
 
   CommandResolver resolver_;
   LightingState lighting_;
+  TemperaturePreference temperaturePreference_ = TemperaturePreference::Warm;
 };
 
 }  // namespace wavora

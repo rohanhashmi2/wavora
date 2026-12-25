@@ -23,6 +23,8 @@ Use 115200 baud and select **Newline** or **Both NL & CR**. Input is case-insens
 
 The sketch reads at most 16 available bytes and handles at most one complete line per loop. A line can have up to 32 bytes before LF, including spaces and any CR. If a line exceeds that limit, all remaining bytes up to LF are discarded and one `Command line too long.` rejection is printed. Embedded non-printable or non-ASCII bytes are rejected; empty lines and malformed commands do not send RF.
 
+Execution is synchronous. The sketch does not read new commands during an active sequence. Incoming bytes may wait in the UART receive buffer; if that buffer overflows, input can be lost. This is separate from the 32-byte line limit. There is no application request queue or acceptance notice for buffered input. Wait for the full result before sending another command.
+
 There is no partial-line timeout. Unfinished input stays buffered until LF or restart, and sitting idle never executes it. If you did not intend to complete a pending line, restart to discard it without submitting it. An already-oversized line can be cleared by sending LF, which rejects it without sending RF.
 
 ### Developer lighting commands
@@ -42,6 +44,16 @@ Commands report completion or refusal. Completion is an estimate based on succes
 
 ### Fixed scenes
 
-Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. The menu and all existing commands are unchanged. This Serial interface uses the independent Warm preference; it has no command to switch that preference.
+Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. Scene activation uses the current temperature preference without changing it. The menu and all existing commands are unchanged.
 
 The [approved scene table and execution bounds](architecture.md#fixed-lighting-scenes) define what activation authorizes: power changes and visible calibration where needed, then target setting one lamp at a time. Already-matching lamps are reported as skipped. On failure check the reported results before sending another command: the firmware neither retries nor rolls back, and later lamps stay unattempted. Wait for the result before sending another line. Completion describes estimated state, not measured output or lamp acknowledgment.
+
+### Temperature preferences
+
+- `temp` — show the selected preference without sending RF. This is not a lamp state.
+- `temp warm`, `temp neutral`, `temp cool` — set the preference and adjust eligible lamps to 0%, 50%, or 100% temperature. Warm is the startup default; nothing is sent at startup.
+- `temp neutral rl` — adjust only the corners for this request. The optional selector is one token of distinct `r`, `l`, `s`, `t` keys; case and order do not matter. The preference still applies globally to future scenes.
+
+Off and unknown-power lamps are skipped without changing power. Lamps already at the target need no sends or brightness estimate. Every other selected lamp estimated on must have normal mode and known temperature and brightness; if any does not, the entire request is refused before RF. A valid no-op can update the preference. A failed operation retains the previous preference without retrying or rolling back, so lamps may no longer match it. Manual `set` and the legacy relative commands do not change the stored preference.
+
+Use `state r` (or the matching lamp key) to inspect estimates after a refusal or interruption. If only brightness is unknown and the lamp is estimated on in normal mode, `cal r b` establishes minimum brightness; then set the brightness you want preserved. If temperature or normal mode is unknown, `cal r` establishes both baselines for a lamp estimated on; it may visibly change both settings. A lamp with unknown power must be deliberately controlled or excluded. Do not retry an uncertain send blindly. [Restoration and pacing](architecture.md#independent-temperature-preferences) can visibly dim lamps and block Serial for many seconds; wait for the full result.

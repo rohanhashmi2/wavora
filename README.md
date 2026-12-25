@@ -31,7 +31,9 @@ For individual testing, `state r` reports estimates, `cal r` calibrates warmest 
 
 Use `set a b 50` for all eligible lamps or `set a t 80 rlt` to adjust only the two corners and strip. Off and unknown-power lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Exclusions do not apply to master `a1`/`a0`, and either corner can still be controlled independently.
 
-Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/architecture.md#fixed-lighting-scenes). Activation may visibly power or calibrate lamps as needed, and uses the separate Warm default. Wait for the result before sending another command. The lamps remain independently controllable.
+Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/architecture.md#fixed-lighting-scenes). Activation may visibly power or calibrate lamps as needed. It uses the current temperature preference, which starts at Warm after restart. The lamps remain independently controllable.
+
+Use `temp` to see the preference, `temp cool` to change it, or `temp neutral rl` to adjust only the two corners now. The preference still applies globally to future scenes. The operation never powers on lamps and restores their previous estimated brightness after changing temperature. It can visibly dim lamps during restoration; wait for the result before sending another command. See the [temperature commands and recovery](docs/radio-recovery.md#temperature-preferences).
 
 ## Run host tests
 
@@ -52,7 +54,7 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration ordering, and individual and selected-device target execution. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration, targets, scenes, and temperature preference changes with brightness restoration. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
@@ -64,6 +66,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 ## Roadmap
 
-**Milestone 3E.1 is complete.** The six fixed scenes passed host tests, owner Arduino IDE Verify, and [owner-reported functional hardware checks](docs/handoff.md#milestone-3e1-verification-closeout). The closeout also records independent tests with mocked dependencies. These checks do not establish measured RF timing, light output, actual scene duration, or lamp acknowledgment. **Next: 3E.2 — independent temperature switching**, before networking and the local API. Networking, the API, persistence, and the web UI are not implemented.
+**Milestone 3 is complete.** The 3E.2 temperature controls passed host tests and owner Arduino IDE Verify. The [3E.2 closeout](docs/handoff.md#milestone-3e2-verification-closeout) records the owner-reported functional checks separately from the independent simulated tests. Neither establishes measured RF timing, actual light output, wall-clock duration, or lamp acknowledgment.
+
+**Next: [Milestone 4A — request scheduling and execution isolation](docs/architecture.md#milestone-4a--request-scheduling-and-execution-isolation).** Serial execution is synchronous today: input may wait in the UART receive buffer and can be lost if the buffer overflows. Wait for the current result before sending another command. 4A will separate request handling from a single serialized RF execution path. Networking, the local API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.
