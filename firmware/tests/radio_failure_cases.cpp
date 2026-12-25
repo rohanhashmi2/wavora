@@ -5,6 +5,7 @@
 #include "RadioLib.h"
 #include "SPI.h"
 #include "CommandService.h"
+#include "SerialLineParser.h"
 
 MockSerial Serial;
 MockSPI SPI;
@@ -738,6 +739,191 @@ void serialBatch() {
   expect({});
 }
 
+struct SceneFixture {
+  SceneId id;
+  const char* key;
+  const char* name;
+  int percents[4];
+  int levels[4];  // -1 is off, not a normalized brightness.
+};
+
+const SceneFixture kSceneFixtures[] = {
+  {SceneId::Cozy, "cozy", "Cozy", {75, 75, 50, -1}, {5, 5, 3, -1}},
+  {SceneId::Movie, "movie", "Movie", {-1, -1, -1, 50}, {-1, -1, -1, 5}},
+  {SceneId::Gaming, "gaming", "Gaming", {75, 75, -1, 75}, {5, 5, -1, 8}},
+  {SceneId::Hangout, "hangout", "Hangout", {100, 100, 50, 50}, {6, 6, 3, 5}},
+  {SceneId::LateNight, "late-night", "Late Night", {30, 30, -1, -1}, {2, 2, -1, -1}},
+  {SceneId::Ambient, "ambient", "Ambient", {-1, -1, 30, 30}, {-1, -1, 2, 3}},
+};
+
+void checkStartupScene(const SceneFixture& fixture, TemperaturePreference preference) {
+  CommandService service;
+  std::vector<uint32_t> expectedWords;
+  const uint32_t bases[] = {0x98CA00, 0x9E0C00, 0x08C500, 0xBE5C00};
+  unsigned int counts[4]{};
+  for (size_t i = 0; i < 4; ++i) {
+    const auto first = expectedWords.size();
+    const bool strip = i == 3;
+    const unsigned int steps = strip ? 10 : 6;
+    const auto base = bases[i];
+    if (fixture.levels[i] < 0) {
+      expectedWords.push_back(base | (strip ? 0x02 : 0x1A));
+    } else {
+      expectedWords.push_back(base | (strip ? 0x01 : 0x41));
+      expectedWords.push_back(base | (strip ? 0x04 : 0x5E));
+      expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x04 : 0x82));
+      if (preference == TemperaturePreference::Cool) {
+        expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x05 : 0x77));
+      }
+      expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x0F : 0x3C));
+      expectedWords.insert(expectedWords.end(), fixture.levels[i], base | (strip ? 0x0D : 0x2F));
+    }
+    counts[i] = expectedWords.size() - first;
+  }
+  if (preference == TemperaturePreference::Cool) assert(expectedWords.size() == 112);
+  if (preference == TemperaturePreference::Warm && fixture.id == SceneId::Hangout) assert(expectedWords.size() == 84);
+  const auto first = words.size();
+  const auto delays = lightingDelays;
+  expectSequence(expectedWords.size());
+  const auto result = preference == TemperaturePreference::Warm
+    ? service.activateScene(fixture.id) : service.activateScene(fixture.id, preference);
+  expect({});
+  assert(result.status == SceneStatus::Completed);
+  assert(std::vector<uint32_t>(words.begin() + first, words.end()) == expectedWords);
+  assert(lightingDelays == delays + expectedWords.size() - 1);
+  for (size_t i = 0; i < 4; ++i) {
+    const auto& item = result.devices[i];
+    assert(item.id == static_cast<DeviceId>(i) && item.status == SceneDeviceStatus::Completed);
+    assert(item.execution.sentCount == counts[i]);
+    const auto& estimate = *service.estimatedState(item.id);
+    if (fixture.levels[i] < 0) {
+      assert(estimate.power == EstimatedPower::Off && estimate.brightness == kUnknownNativeLevel);
+    } else {
+      assert(estimate.power == EstimatedPower::On && estimate.mode == EstimatedMode::Normal);
+      assert(estimate.brightness == fixture.levels[i]);
+      assert(estimate.temperature == (preference == TemperaturePreference::Warm ? 0 : i == 3 ? 10 : 6));
+    }
+  }
+  const auto repeat = service.activateScene(fixture.id, preference);
+  assert(repeat.status == SceneStatus::Completed);
+  for (const auto& device : repeat.devices) {
+    assert(device.status == SceneDeviceStatus::Skipped && device.execution.sentCount == 0);
+  }
+  assert(words.size() == first + expectedWords.size() && lightingDelays == delays + expectedWords.size() - 1);
+}
+
+void sceneDefinitions() {
+  CommandService service;
+  expect({});
+  assert(service.activateScene(static_cast<SceneId>(200)).status == SceneStatus::InvalidRequest);
+  assert(service.activateScene(SceneId::Cozy, static_cast<TemperaturePreference>(1)).status == SceneStatus::InvalidRequest);
+  assert(words.empty() && lightingDelays == 0);
+  SerialLineParser parser;
+  for (const auto& fixture : kSceneFixtures) {
+    const auto* scene = findScene(fixture.id);
+    assert(scene != nullptr && std::string(scene->name) == fixture.name && std::string(scene->key) == fixture.key);
+    for (size_t i = 0; i < 4; ++i) {
+      assert(scene->targets[i].on == (fixture.percents[i] >= 0));
+      assert(scene->targets[i].brightnessPercent == (fixture.percents[i] < 0 ? 0 : fixture.percents[i]));
+    }
+    for (char byte : std::string("scene ") + fixture.key) {
+      assert(parser.push(byte).kind == SerialLineKind::Pending);
+    }
+    const auto line = parser.push('\n');
+    assert(line.kind == SerialLineKind::Scene && line.scene == fixture.id);
+    checkStartupScene(fixture, TemperaturePreference::Warm);
+  }
+  checkStartupScene(kSceneFixtures[3], TemperaturePreference::Cool);
+}
+
+void sceneReuse() {
+  CommandService service;
+  expectSequence(30);  // Movie: three OFF sends; strip enters, homes and brightens.
+  assert(service.activateScene(SceneId::Movie).status == SceneStatus::Completed);
+  expectSequence(20);  // Five cooler, ten dimmer to recalibrate brightness, then five brighter.
+  const auto first = words.size();
+  const auto neutral = service.activateScene(SceneId::Movie, TemperaturePreference::Neutral);
+  expect({});
+  assert(neutral.status == SceneStatus::Completed && neutral.devices[3].execution.sentCount == 20);
+  for (size_t i = 0; i < 3; ++i) assert(neutral.devices[i].status == SceneDeviceStatus::Skipped);
+  assert(words.size() == first + 20);
+  for (size_t i = 0; i < 20; ++i) assert(words[first + i] == (i < 5 ? 0xBE5C05 : i < 15 ? 0xBE5C0F : 0xBE5C0D));
+  assert(service.estimatedState(DeviceId::LedStrip)->temperature == 5);
+  assert(service.estimatedState(DeviceId::LedStrip)->brightness == 5);
+  expectSend();
+  assert(service.execute(DeviceId::LedStrip, Action::Brighter).status == CommandStatus::Sent);
+  expectSequence(1);
+  assert(service.activateScene(SceneId::Movie, TemperaturePreference::Neutral).devices[3].execution.sentCount == 1);
+  expect({});
+  assert(words.back() == 0xBE5C0F && service.estimatedState(DeviceId::LedStrip)->brightness == 5);
+
+  // Both corners come on for Late Night, then go their separate ways.
+  expectSequence(33);
+  assert(service.activateScene(SceneId::LateNight).status == SceneStatus::Completed);
+  expectSequence(2);
+  assert(service.execute(DeviceId::CornerRight, Action::Off).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::CornerLeft, Action::Brighter).status == CommandStatus::Sent);
+  expect({});
+  assert(words[words.size() - 2] == 0x98CA1A && words.back() == 0x9E0C2F);
+  assert(service.estimatedState(DeviceId::CornerRight)->power == EstimatedPower::Off);
+  assert(service.estimatedState(DeviceId::CornerLeft)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::CornerLeft)->brightness == 3);
+}
+
+void sceneInterruption() {
+  for (const auto failure : {RadioOutcome::FailedBeforeEmission, RadioOutcome::Uncertain}) {
+    CommandService service;
+    expectSequence(30);
+    assert(service.activateScene(SceneId::Movie).status == SceneStatus::Completed);
+    const auto first = words.size();
+    const auto gaps = lightingDelays;
+    expectSequence(27, failure);  // Right completed (20); left is in temperature homing (7 successful).
+    const auto result = service.activateScene(SceneId::Hangout);
+    expect({});
+    assert(result.status == SceneStatus::Interrupted);
+    assert(result.devices[0].status == SceneDeviceStatus::Completed && result.devices[0].execution.sentCount == 20);
+    const auto& failed = result.devices[1];
+    assert(failed.status == SceneDeviceStatus::Failed && failed.execution.sentCount == 7);
+    assert(failed.execution.lastCommand.action == Action::Warmer && failed.execution.lastCommand.radio.outcome == failure);
+    assert(result.devices[2].status == SceneDeviceStatus::NotAttempted);
+    assert(result.devices[3].status == SceneDeviceStatus::NotAttempted);
+    const bool uncertain = failure == RadioOutcome::Uncertain;
+    assert(words.size() == first + (uncertain ? 28 : 27) && lightingDelays == gaps + 27);
+    assert(service.estimatedState(DeviceId::CornerRight)->brightness == 6);
+    assert(service.estimatedState(DeviceId::CornerLeft)->temperature == kUnknownNativeLevel);
+    assert(service.estimatedState(DeviceId::CornerLeft)->power ==
+           (uncertain ? EstimatedPower::Unknown : EstimatedPower::On));
+    assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
+    const auto& strip = *service.estimatedState(DeviceId::LedStrip);
+    assert(strip.power == EstimatedPower::On && strip.temperature == 0 && strip.brightness == 5);
+  }
+}
+
+void serialScenes() {
+  expect({});
+  for (const auto* invalid : {"scene", "scene x", "scene movie x", "scene movie!", "scene late n",
+                              "scene\tmovie"}) serial(invalid);
+  Serial.input = "scene movie warm\n";
+  loop();
+  assert(Serial.input == "\n" && words.empty());
+  loop();
+  assert(Serial.input.empty() && words.empty());
+  Serial.input = std::string(23, ' ') + "scene movie\n";  // 34 bytes before LF.
+  for (int i = 0; i < 3; ++i) loop();
+  assert(Serial.input.empty() && words.empty());
+  Serial.input = " ScEnE   ";
+  loop();
+  assert(Serial.input.empty() && words.empty());
+  expectSequence(30);
+  serial("MoViE \r");
+  expect({});
+  serial("scene movie");
+  expectSequence(0, RadioOutcome::Uncertain);
+  serial("scene cozy");
+  expect({});
+  serial("state r");
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -816,6 +1002,14 @@ int main(int argc, char** argv) {
       batchInterrupted();
     } else if (scenario == "serial-batch") {
       serialBatch();
+    } else if (scenario == "scene-definitions") {
+      sceneDefinitions();
+    } else if (scenario == "scene-reuse") {
+      sceneReuse();
+    } else if (scenario == "scene-interruption") {
+      sceneInterruption();
+    } else if (scenario == "serial-scenes") {
+      serialScenes();
     } else if (scenario == "serial-lines") {
       serialLines();
     } else if (scenario == "serial-fragments") {

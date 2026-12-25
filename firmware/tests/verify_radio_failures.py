@@ -137,6 +137,10 @@ SERIAL_COUNTS = {
                      "serial: Command line too long.": 1,
                      "serial: No selected devices estimated on.": 1,
                      "serial: Selected target complete (estimated; not acknowledged).": 4},
+    "serial-scenes": {"serial: Invalid lighting request.": 6,
+                      "serial: Invalid character in command.": 1,
+                      "serial: Command line too long.": 1,
+                      "serial: Scene Movie complete (estimated; not acknowledged).": 2},
 }
 
 LIGHTING_CASES = {
@@ -197,6 +201,30 @@ BATCH_CASES = {
     ),
 }
 
+SCENE_CASES = {
+    "scene-definitions": (),
+    "scene-reuse": (),
+    "scene-interruption": (),
+    "serial-scenes": (
+        "Scene Movie complete (estimated; not acknowledged).",
+        "Corner Right: serial: Scene target complete (estimated; not acknowledged): 1 commands sent.",
+        "LED Strip: serial: Scene target complete (estimated; not acknowledged): 27 commands sent.",
+        "Scene Movie complete (estimated; not acknowledged).",
+        "Corner Right: serial: skipped; estimated at scene target.",
+        "LED Strip: serial: skipped; estimated at scene target.",
+        "Scene Cozy interrupted.",
+        "Corner Right: serial: Radio error: -30",
+        "Transmission outcome uncertain; lamp state unknown.",
+        "Scene target failed after 0 successful sends; sequence stopped.",
+        "Corner Left: serial: not attempted.",
+        "Spiral Lamp: serial: not attempted.",
+        "LED Strip: serial: not attempted.",
+        "Corner Right state (not acknowledged)",
+        "Power: unknown",
+    ),
+}
+
+
 def main():
     tests = Path(__file__).resolve().parent
     sketch = tests.parent / "wavora"
@@ -220,7 +248,8 @@ def main():
             ],
             check=True,
         )
-        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(), *BATCH_CASES.items()):
+        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
+                                   *BATCH_CASES.items(), *SCENE_CASES.items()):
             run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
@@ -243,6 +272,7 @@ def main():
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
         print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")
         print(f"Selected target checks passed: {len(BATCH_CASES)} scenarios")
+        print(f"Fixed scene checks passed: {len(SCENE_CASES)} scenarios")
 
 
 if __name__ == "__main__":

@@ -207,12 +207,36 @@ static void handleLightingRequest(const wavora::SerialLine& line) {
   }
 }
 
+static void handleScene(wavora::SceneId id) {
+  const auto result = commands.activateScene(id);
+  if (result.status == SceneStatus::InvalidRequest) {
+    Serial.println("Invalid scene request.");
+    return;
+  }
+  Serial.printf("Scene %s %s.\n", findScene(id)->name,
+                result.status == SceneStatus::Completed ? "complete (estimated; not acknowledged)" : "interrupted");
+  for (const auto& device : result.devices) {
+    Serial.printf("%s: ", findDeviceById(device.id)->name);
+    switch (device.status) {
+      case SceneDeviceStatus::Skipped: Serial.println("skipped; estimated at scene target."); break;
+      case SceneDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
+      case SceneDeviceStatus::Completed:
+      case SceneDeviceStatus::Failed:
+        reportExecution("Scene target", device.execution);
+        break;
+    }
+  }
+}
+
 static void handleSerialLine(const SerialLine& line) {
   switch (line.kind) {
     case SerialLineKind::Pending:
       return;
     case SerialLineKind::Menu:
       printMenu();
+      return;
+    case SerialLineKind::Scene:
+      handleScene(line.scene);
       return;
     case SerialLineKind::InvalidLength:
       Serial.println("Enter a two-character command.");

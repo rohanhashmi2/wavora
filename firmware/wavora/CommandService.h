@@ -4,6 +4,7 @@
 #include "DeviceSelection.h"
 #include "LightingPlanner.h"
 #include "RfTransmitter.h"
+#include "Scenes.h"
 
 namespace wavora {
 
@@ -51,6 +52,20 @@ struct BatchResult {
   BatchDeviceResult devices[kDeviceCount];  // Selected devices only, in registry order.
 };
 
+enum class SceneStatus : uint8_t { InvalidRequest, Completed, Interrupted };
+enum class SceneDeviceStatus : uint8_t { NotAttempted, Skipped, Completed, Failed };
+
+struct SceneDeviceResult {
+  DeviceId id;
+  SceneDeviceStatus status;
+  ExecutionResult execution;  // Aggregate across power, calibration and target steps.
+};
+
+struct SceneResult {
+  SceneStatus status;
+  SceneDeviceResult devices[kDeviceCount];  // Registry order; valid unless InvalidRequest.
+};
+
 // One instance and one synchronous, non-reentrant caller. The reporter must
 // not dispatch more commands. Sent means emitted, not acknowledged by a lamp.
 class CommandService {
@@ -66,10 +81,13 @@ class CommandService {
   ExecutionResult calibrate(DeviceId id, CalibrationKind kind);
   ExecutionResult executeTarget(DeviceId id, LightingDimension dimension, int percent);
   BatchResult executeSelectedTargets(DeviceSelection selection, LightingDimension dimension, int percent);
+  SceneResult activateScene(SceneId id, TemperaturePreference temperature = TemperaturePreference::Warm);
 
  private:
   CommandResult executeDevice(const Device& device, Action action);
   bool calibrateEndpoint(DeviceId id, Action action, uint8_t steps, ExecutionResult& result);
+  bool calibrateTemperature(const Device& device, ExecutionResult& result);
+  bool runTarget(const Device& device, LightingDimension dimension, int percent, ExecutionResult& result);
 
   CommandResolver resolver_;
   LightingState lighting_;

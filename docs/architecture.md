@@ -35,7 +35,7 @@ wavora/
 - Device configuration (stable IDs, mutable names, preferences): NVS is proposed for small settings. No per-slider-move flash writes. Separate desired configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
 - State/sync: use the owner-observed 7/11-level counts and endpoint clamping. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated; calibration requires estimated power on and never changes power deliberately.
 - API contract later: GET health/devices, PATCH display name, POST explicit device actions, individual and selected-device targets, scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
-- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, accessible controls, independent lamp controls and exclusions for global level adjustments. Future fixed scenes can assign matching targets to both corners without linking them and lower brightness to the comparatively strong Spiral Lamp. Use the same typed API contract for the clearly labeled mock and the on-device UI; never fabricate confirmation.
+- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, accessible controls, independent lamp controls and exclusions for global level adjustments. Fixed scenes assign power and brightness; temperature is a separate preference. Use the same typed API contract for the clearly labeled mock and the on-device UI; never fabricate confirmation.
 
 ## Estimated lighting state
 
@@ -80,6 +80,25 @@ A batch can send at most **28 commands** (6 + 6 + 6 + 10), each still using five
 
 Sequential execution is intentional: one lamp finishes its target before the next begins. Interleaving individual adjustments across lamps could make future scene transitions look more coordinated while retaining serialized RF sends. 3D does not implement interleaving.
 
+## Fixed lighting scenes
+
+3E.1 implements the approved fixed scenes. Percentages use the existing native-level mapping. OFF is a power target, not 0% brightness. All four lamps remain independently controllable after activation, including the two corners.
+
+| Scene | Right | Left | Spiral | Strip |
+|---|---:|---:|---:|---:|
+| Cozy | 75% | 75% | 50% | OFF |
+| Movie | OFF | OFF | OFF | 50% |
+| Gaming | 75% | 75% | OFF | 75% |
+| Hangout | 100% | 100% | 50% | 50% |
+| Late Night | 30% | 30% | OFF | OFF |
+| Ambient | OFF | OFF | 30% | 30% |
+
+Temperature is not part of a scene definition. The separate preference is **Warm (0%, default)**, **Neutral (50%)**, or **Cool (100%)**. `activateScene` accepts that preference separately; the [developer Serial commands](radio-recovery.md#fixed-scenes) always use the Warm default. Future scene switching will retain the selected preference. Future temperature switching must preserve each lamp's power and brightness, including manual adjustments. Preference switching and storage are not implemented in 3E.1.
+
+Activation authorizes power changes and any necessary calibration. It validates the scene and all device targets before sending, then finishes each lamp in registry order. An already-matching estimate is skipped. For a lit target, it powers on only if not estimated on, enters normal mode and homes temperature only if needed, sets temperature, then homes brightness only if its estimate is unknown and sets the brightness target. Homing uses the existing calibration steps and can visibly pass through warmest temperature and minimum brightness. OFF targets require no calibration. A failure stops the sequence; reports distinguish completed, failed, skipped, and unattempted lamps. There is no replay, rollback, or interleaving.
+
+The approved table allows at most **84 sends for default Warm** or **112 sends across all preferences** (both worst cases are Hangout with insufficient estimates). A powered-on target uses at most `2 + 2 × (temperatureLevels − 1) + (brightnessLevels − 1) + targetBrightnessIndex` sends across preferences, including possible power-on and mode entry. An OFF target uses at most one. The existing five-frame transmissions remain unchanged, with **150 ms** between successive sends, including between lamps. Worst-case pacing alone is **12.45 s Warm** or **16.65 s across preferences**; adding the requested RF timings and transmit guards gives a conservative estimate of about **39 s** or **52 s**, respectively, before radio-operation and scheduling overhead. These are not measured wall-clock limits. Serial is not serviced during activation. Stale estimates can cause an incorrect skip or endpoint; completion is not lamp acknowledgment.
+
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. Serial and HTTP submit bounded requests; group commands are serialized, and queue saturation must be reported. Bound retries and never blindly repeat a relative adjustment.
@@ -89,7 +108,7 @@ Sequential execution is intentional: one lamp finishes its target before the nex
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
-3. **Lighting control:** 3A (capabilities and estimates), 3B (normalized planning), 3C (individual calibration and execution), and **3D (selected-device targets) are complete**. 3D passed host tests, owner IDE Verify, and owner-reported functional hardware checks. **3E (fixed lighting scenes) is next**, before networking and the local API. Queues, persistence, mock contract tests, and LAN verification remain future work.
+3. **Lighting control:** 3A (capabilities and estimates), 3B (normalized planning), 3C (individual calibration and execution), 3D (selected-device targets), and **3E.1 (fixed lighting scenes) are complete**. 3E.1 passed host tests, owner IDE Verify, and [owner-reported functional checks of all six scenes](handoff.md#milestone-3e1-verification-closeout); independent mocked tests verified the 84/112 send limits, not on-air timing or scene duration. **3E.2 (independent temperature switching)** is next, before networking and the local API. Queues, persistence, mock contract tests, and LAN verification remain future work.
 4. UI mock: follow the design system with fixed scenes, renaming, independent lamp controls, and global adjustments with per-lamp exclusions; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.

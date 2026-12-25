@@ -65,13 +65,19 @@ ExecutionResult CommandService::calibrate(DeviceId id, CalibrationKind kind) {
   }
 
   ExecutionResult result{ExecutionStatus::Completed, PlanStatus::Ready, 0, {}};
-  if (full && estimate.mode != EstimatedMode::Normal) {
-    const Action enter = caps.temperatureCycle == TemperatureCycle::Native ? Action::Cycle : Action::Warmer;
-    if (!sendStep(*this, id, enter, result)) return result;
-  }
-  if (full && !calibrateEndpoint(id, Action::Warmer, caps.temperatureLevels - 1, result)) return result;
+  if (full && !calibrateTemperature(*device, result)) return result;
   calibrateEndpoint(id, Action::Dimmer, caps.brightnessLevels - 1, result);
   return result;
+}
+
+bool CommandService::calibrateTemperature(const Device& device, ExecutionResult& result) {
+  const auto id = device.id;
+  const auto& caps = device.capabilities;
+  if (estimatedState(id)->mode != EstimatedMode::Normal) {
+    const Action enter = caps.temperatureCycle == TemperatureCycle::Native ? Action::Cycle : Action::Warmer;
+    if (!sendStep(*this, id, enter, result)) return false;
+  }
+  return calibrateEndpoint(id, Action::Warmer, caps.temperatureLevels - 1, result);
 }
 
 bool CommandService::calibrateEndpoint(DeviceId id, Action action, uint8_t steps, ExecutionResult& result) {
@@ -92,25 +98,37 @@ bool CommandService::calibrateEndpoint(DeviceId id, Action action, uint8_t steps
 ExecutionResult CommandService::executeTarget(DeviceId id, LightingDimension dimension, int percent) {
   const Device* device = findDeviceById(id);
   if (device == nullptr) return {ExecutionStatus::UnknownDevice, PlanStatus::InvalidRequest, 0, {}};
-  const auto& caps = device->capabilities;
-  const LightingPlan initial = planExecutableTarget(caps, *estimatedState(id), dimension, percent);
-  if (initial.status == PlanStatus::AlreadyAtTarget) {
-    return {ExecutionStatus::AlreadyAtTarget, initial.status, 0, {}};
-  }
-  if (initial.status != PlanStatus::Ready) return rejected(initial.status);
   ExecutionResult result{ExecutionStatus::Completed, PlanStatus::Ready, 0, {}};
+  if (runTarget(*device, dimension, percent, result) && result.sentCount == 0) {
+    result.status = ExecutionStatus::AlreadyAtTarget;
+    result.refusal = PlanStatus::AlreadyAtTarget;
+  }
+  return result;
+}
+
+bool CommandService::runTarget(const Device& device, LightingDimension dimension, int percent,
+                               ExecutionResult& result) {
+  const auto id = device.id;
+  const auto& caps = device.capabilities;
+  const LightingPlan initial = planExecutableTarget(caps, *estimatedState(id), dimension, percent);
+  if (initial.status == PlanStatus::AlreadyAtTarget) return true;
+  if (initial.status != PlanStatus::Ready) {
+    result.status = ExecutionStatus::Rejected;
+    result.refusal = initial.status;
+    return false;
+  }
   LightingPlan current = initial;
   for (uint8_t remaining = initial.commandCount; remaining > 0; --remaining) {
     if (current.status != PlanStatus::Ready || current.action != initial.action ||
         current.commandCount != remaining) {
       result.status = ExecutionStatus::StateChanged;
-      return result;
+      return false;
     }
-    if (!sendStep(*this, id, current.action, result)) return result;
+    if (!sendStep(*this, id, current.action, result)) return false;
     current = planLightingTarget(caps, *estimatedState(id), dimension, percent);
   }
   if (current.status != PlanStatus::AlreadyAtTarget) result.status = ExecutionStatus::StateChanged;
-  return result;
+  return current.status == PlanStatus::AlreadyAtTarget;
 }
 
 BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, LightingDimension dimension, int percent) {
@@ -171,6 +189,73 @@ BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, Li
   }
   batch.status = BatchStatus::Completed;
   return batch;
+}
+
+SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temperature) {
+  SceneResult result{};
+  result.status = SceneStatus::InvalidRequest;
+  const Scene* scene = findScene(id);
+  if (scene == nullptr || (temperature != TemperaturePreference::Warm &&
+      temperature != TemperaturePreference::Neutral && temperature != TemperaturePreference::Cool)) return result;
+  const auto percent = static_cast<uint8_t>(temperature);
+  uint8_t brightnessIndices[kDeviceCount]{};
+  uint8_t temperatureIndices[kDeviceCount]{};
+
+  // Validate all targets and any command the sequence could need before sending.
+  for (size_t i = 0; i < kDeviceCount; ++i) {
+    const Device& device = kDevices[i];
+    result.devices[i] = {device.id, SceneDeviceStatus::NotAttempted,
+                         {ExecutionStatus::Completed, PlanStatus::Ready, 0, {}}};
+    const auto& target = scene->targets[static_cast<size_t>(device.id)];
+    const auto ready = [&](Action action) { return resolver_.prepare(device, action).status == PrepareStatus::Ready; };
+    if (!target.on) {
+      if (!ready(Action::Off)) return result;
+      continue;
+    }
+    const auto& caps = device.capabilities;
+    if (!caps.relativeBrightness || !caps.relativeTemperature ||
+        !validStepCount(caps.brightnessLevels) || !validStepCount(caps.temperatureLevels) ||
+        !percentToNativeLevel(target.brightnessPercent, caps.brightnessLevels, brightnessIndices[i]) ||
+        !percentToNativeLevel(percent, caps.temperatureLevels, temperatureIndices[i]) ||
+        !ready(Action::On) || !ready(Action::Warmer) || !ready(Action::Cooler) ||
+        !ready(Action::Dimmer) || !ready(Action::Brighter) ||
+        (caps.temperatureCycle == TemperatureCycle::Native && !ready(Action::Cycle))) return result;
+  }
+
+  bool priorSent = false;
+  for (size_t i = 0; i < kDeviceCount; ++i) {
+    const Device& device = kDevices[i];
+    const auto& target = scene->targets[static_cast<size_t>(device.id)];
+    // The state store is fixed-size; this view reflects each successful send.
+    const auto& estimate = *estimatedState(device.id);
+    auto& item = result.devices[i];
+    if (target.on ? estimate.power == EstimatedPower::On && estimate.mode == EstimatedMode::Normal &&
+                    estimate.brightness == brightnessIndices[i] && estimate.temperature == temperatureIndices[i]
+                  : estimate.power == EstimatedPower::Off) {
+      item.status = SceneDeviceStatus::Skipped;
+      continue;
+    }
+    if (priorSent) delay(kLightingInterCommandDelayMs);
+    auto& execution = item.execution;
+    const bool completed = [&]() {
+      if (!target.on) return sendStep(*this, device.id, Action::Off, execution);
+      if (estimate.power != EstimatedPower::On && !sendStep(*this, device.id, Action::On, execution)) return false;
+      if ((estimate.mode != EstimatedMode::Normal || estimate.temperature >= device.capabilities.temperatureLevels) &&
+          !calibrateTemperature(device, execution)) return false;
+      if (!runTarget(device, LightingDimension::Temperature, percent, execution)) return false;
+      if (estimate.brightness >= device.capabilities.brightnessLevels &&
+          !calibrateEndpoint(device.id, Action::Dimmer, device.capabilities.brightnessLevels - 1, execution)) return false;
+      return runTarget(device, LightingDimension::Brightness, target.brightnessPercent, execution);
+    }();
+    item.status = completed ? SceneDeviceStatus::Completed : SceneDeviceStatus::Failed;
+    if (!completed) {
+      result.status = SceneStatus::Interrupted;
+      return result;
+    }
+    priorSent = priorSent || execution.sentCount != 0;
+  }
+  result.status = SceneStatus::Completed;
+  return result;
 }
 
 }  // namespace wavora

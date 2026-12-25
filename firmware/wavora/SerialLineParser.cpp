@@ -32,11 +32,17 @@ bool matches(Token token, const char* word) {
 
 SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   const Token verb = takeToken(cursor, end);
+  const SerialLine invalid{SerialLineKind::InvalidExtended, 0, 0, 0};
+  if (matches(verb, "scene")) {
+    const Token key = takeToken(cursor, end);
+    if (cursor != end) return invalid;
+    const Scene* scene = findSceneByKey(key.start, key.size);
+    return scene == nullptr ? invalid : SerialLine{SerialLineKind::Scene, 0, 0, 0, {}, scene->id};
+  }
   const bool state = matches(verb, "state");
   const bool calibrate = matches(verb, "cal");
   if (!state && !calibrate && !matches(verb, "set")) return {SerialLineKind::InvalidLength, 0, 0, 0};
 
-  const SerialLine invalid{SerialLineKind::InvalidExtended, 0, 0, 0};
   const Token key = takeToken(cursor, end);
   if (key.size != 1) return invalid;
   const char device = lowercase(*key.start);

@@ -39,3 +39,9 @@ Use individual lamp keys `r`, `l`, `s`, or `t`. Only `set` also accepts `a`. Sep
 Commands report completion or refusal. Completion is an estimate based on successful RF sends, not lamp acknowledgment. On the first failure the sequence stops; if emission was uncertain, the relevant lamp's estimates become unknown and the command is never automatically replayed. The synchronous [sequence limits and pacing](architecture.md#individual-calibration-and-target-execution) apply; wait for the result before sending another line.
 
 [Selected targets](architecture.md#selected-device-global-targets) report off and unknown-power skips separately. They send nothing if any estimated-on selection fails preflight. Already-at-target lamps do not send; after an execution failure later ready lamps are reported as not attempted. Excluded lamps remain untouched. Legacy master `a1` and `a0` still address all lamps regardless of selection or estimates, subject to the existing stop-on-radio-error behavior.
+
+### Fixed scenes
+
+Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. The menu and all existing commands are unchanged. This Serial interface uses the independent Warm preference; it has no command to switch that preference.
+
+The [approved scene table and execution bounds](architecture.md#fixed-lighting-scenes) define what activation authorizes: power changes and visible calibration where needed, then target setting one lamp at a time. Already-matching lamps are reported as skipped. On failure check the reported results before sending another command: the firmware neither retries nor rolls back, and later lamps stay unattempted. Wait for the result before sending another line. Completion describes estimated state, not measured output or lamp acknowledgment.

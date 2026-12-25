@@ -31,6 +31,8 @@ For individual testing, `state r` reports estimates, `cal r` calibrates warmest 
 
 Use `set a b 50` for all eligible lamps or `set a t 80 rlt` to adjust only the two corners and strip. Off and unknown-power lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Exclusions do not apply to master `a1`/`a0`, and either corner can still be controlled independently.
 
+Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/architecture.md#fixed-lighting-scenes). Activation may visibly power or calibrate lamps as needed, and uses the separate Warm default. Wait for the result before sending another command. The lamps remain independently controllable.
+
 ## Run host tests
 
 Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP32, or CC1101 is needed for these tests. Run from the repository root:
@@ -62,6 +64,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 ## Roadmap
 
-**Next: Milestone 3E — fixed lighting scenes**, before networking and the local API. Scenes can assign matching targets to both corners without linking them, and may give the comparatively strong Spiral Lamp a lower brightness target. Matching physical brightness and temperature across devices remains future work. Scenes, networking, the API, persistence, and the web UI are not implemented.
+**Milestone 3E.1 is complete.** The six fixed scenes passed host tests, owner Arduino IDE Verify, and [owner-reported functional hardware checks](docs/handoff.md#milestone-3e1-verification-closeout). The closeout also records independent tests with mocked dependencies. These checks do not establish measured RF timing, light output, actual scene duration, or lamp acknowledgment. **Next: 3E.2 — independent temperature switching**, before networking and the local API. Networking, the API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.
