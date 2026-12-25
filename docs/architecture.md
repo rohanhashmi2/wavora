@@ -33,7 +33,7 @@ wavora/
 ## Boundaries
 - Firmware: radio driver, protocol encoder, device/command registry, serialized TX service, and Serial adapter. Separate pure frame logic from GPIO timing and hardware functions so native tests can inspect frame construction. Retain the proven five repetitions, frequencies, output power, pins, and gaps.
 - Device configuration (stable IDs, mutable names, groups, preferences): NVS is the authoritative persistent source for small settings. No per-slider-move flash writes. Separate desired configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
-- State/sync: use 7/11 level counts; endpoints need saturation testing. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated, preserve power state when possible, and announce if a baseline alters other values.
+- State/sync: use the owner-observed 7/11-level counts and endpoint clamping. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated; calibration requires estimated power on and never changes power deliberately.
 - API contract later: GET health/devices, PATCH display name, POST explicit device actions and level targets, group/scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
 - UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, responsive and accessible controls, fixed scenes, grouping/detach, renaming, exclusions, and global/individual controls. Use the same typed API contract for a clearly labeled mock transport and the on-device UI. Preserve power-only scenes and distinguish pending, offline, estimated, mixed, and unknown states without fabricating confirmation.
 
@@ -45,10 +45,10 @@ All fields start unknown. Known native indices are zero-based: dimmest to bright
 
 - **Sent ON/OFF:** estimate the requested power and clear brightness, temperature, and mode; retention across power commands is not assumed.
 - **Sent relative adjustment:** step a known in-range index only when estimated on and in normal mode. Model arithmetic clamps at the endpoints; it does not establish physical saturation. Temperature changes discard brightness because the resulting level is not established. A temperature adjustment on an estimated-on strip marks normal mode based on the observed exit from night mode, but does not infer a temperature index.
-- **Sent cycle or night:** discard both levels. Cycle leaves mode unknown; night marks an estimated-on lamp as night without choosing a color. Non-power commands do not infer a power change.
+- **Sent cycle or night:** discard both levels. Native cycle on an estimated-on floor lamp establishes estimated normal mode using the owner's observation that cycling exits night mode. Strip cycle still leaves mode unknown. Night marks an estimated-on lamp as night without choosing a color. Non-power commands do not infer a power change.
 - **Pre-emission failure or unavailable:** preserve the estimate. **Uncertain:** invalidate the entire attempted lamp's estimate. Groups apply outcomes per attempted lamp; unattempted lamps keep their prior state.
 
-No commands establish an absolute native level in this milestone; non-unknown level inputs are explicit host test fixtures. No calibration or resynchronization is sent. The original handheld remotes, missed packets, or lamp restarts can make estimates stale. None of these states represent lamp acknowledgment.
+Only the explicit calibration sequence below can establish unknown native levels. The original handheld remotes, missed packets, or lamp restarts can make estimates stale. None of these states represent lamp acknowledgment.
 
 ## Normalized targets and relative plans
 
@@ -60,7 +60,15 @@ Brightness 0% means minimum brightness, not power off; 100% means maximum. Tempe
 
 Increasing brightness selects `Brighter`, decreasing selects `Dimmer`; increasing the temperature index selects `Cooler`, decreasing selects `Warmer`. The count is the absolute index difference, at most six or ten invocations for the installed lamps. It is not the five RF frame repetitions within each existing send. This module never executes a plan or mutates its input state, and it does not power on, exit night mode, calibrate, or retry.
 
-A plan describes one dimension from one snapshot. Do not combine precomputed temperature and brightness plans: under 3A, a temperature change invalidates brightness, consistent with the owner-observed Spiral behavior. Future execution must use the current estimates after each outcome. The current firmware has no path to establish an absolute native level from an unknown one, so host fixtures demonstrate ready plans without claiming physical calibration.
+A plan describes one dimension from one snapshot. Do not combine precomputed temperature and brightness plans: a temperature change invalidates brightness, consistent with the owner-observed Spiral behavior.
+
+## Individual calibration and target execution
+
+3C routes individual developer requests through the same `CommandService` as single RF commands. `calibrate(id, kind)` requires estimated power on. Full calibration enters normal mode if needed with native `Cycle` for floor lamps or `Warmer` for the strip. It then sends `temperatureLevels - 1` `Warmer` commands, followed by `brightnessLevels - 1` `Dimmer` commands. Brightness-only calibration requires estimated normal mode and never sends a temperature command. A phase commits native index zero only after every required send succeeds.
+
+`executeTarget(id, dimension, percent)` plans from the current estimate and checks the updated plan after every successful send. A plan must progress by one step toward the same target; a non-ready or already-at-target request emits nothing. Unknown levels require explicit calibration. No retries occur. A failure before emission preserves the immediately preceding estimate, including completed calibration phases. A phase interrupted after progress does not establish a new endpoint; an uncertain send invalidates that lamp's estimates even if an earlier phase had completed.
+
+Full calibration uses at most **13 sends per floor lamp** or **21 for the strip**. Brightness-only calibration and a single target use at most **6 or 10**. A named **150 ms** gap is applied between sends, outside RF pulse loops. It worked during the [owner's 3C functional checks](handoff.md#owner-hardware-verification), but those checks do not prove long-duration reliability. The single caller blocks: for full calibration the gaps alone take up to 1.8 s or 3.0 s, plus the time for synchronous sends and any failure cleanup. There is no queue or concurrent execution.
 
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
@@ -71,7 +79,7 @@ A plan describes one dimension from one snapshot. Do not combine precomputed tem
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
-3. **Local API and persistence:** 3A adds device capabilities and estimated state; 3B adds normalized targets and bounded relative planning. Plan execution, local API, queues, persistence, mock contract tests, and LAN verification have not started.
+3. **Local API and persistence:** 3A (capabilities and estimates), 3B (normalized planning), and **3C (individual calibration and target execution via developer Serial)** are complete. 3C passed host tests, owner IDE Verify, and owner-reported functional hardware checks. 3D has not started; local API, queues, persistence, mock contract tests, and LAN verification remain future work.
 4. UI mock: follow design system, implement fixed scenes, grouping/detach, rename, global/individual controls; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.

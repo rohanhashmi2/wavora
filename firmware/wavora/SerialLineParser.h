@@ -5,12 +5,16 @@
 
 namespace wavora {
 
-enum class SerialLineKind : uint8_t { Pending, Menu, Command, InvalidLength, InvalidByte, TooLong };
+enum class SerialLineKind : uint8_t {
+  Pending, Menu, Command, State, Calibrate, CalibrateBrightness, SetBrightness, SetTemperature,
+  InvalidLength, InvalidByte, InvalidExtended, TooLong
+};
 
 struct SerialLine {
   SerialLineKind kind;
   char device;
   char action;
+  uint8_t percent;  // Only for SetBrightness and SetTemperature.
 };
 
 class SerialLineParser {

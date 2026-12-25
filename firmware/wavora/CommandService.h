@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CommandResolver.h"
-#include "LightingState.h"
+#include "LightingPlanner.h"
 #include "RfTransmitter.h"
 
 namespace wavora {
@@ -20,6 +20,19 @@ struct CommandResult {
 
 using CommandReporter = void(const CommandResult& result);
 
+enum class CalibrationKind : uint8_t { Full, BrightnessOnly };
+
+enum class ExecutionStatus : uint8_t {
+  Completed, AlreadyAtTarget, UnknownDevice, Rejected, CommandFailed, StateChanged
+};
+
+struct ExecutionResult {
+  ExecutionStatus status;
+  PlanStatus refusal;  // Meaningful only for Rejected.
+  uint8_t sentCount;   // Successful sends, not lamp acknowledgments.
+  CommandResult lastCommand;  // Meaningful for CommandFailed.
+};
+
 // One instance and one synchronous, non-reentrant caller. The reporter must
 // not dispatch more commands. Sent means emitted, not acknowledged by a lamp.
 class CommandService {
@@ -32,9 +45,12 @@ class CommandService {
   // Report each result before its inter-device delay. Stop on a radio error.
   void executeAll(Action action, CommandReporter& report);
   const EstimatedLightingState* estimatedState(DeviceId id) const { return lighting_.find(id); }
+  ExecutionResult calibrate(DeviceId id, CalibrationKind kind);
+  ExecutionResult executeTarget(DeviceId id, LightingDimension dimension, int percent);
 
  private:
   CommandResult executeDevice(const Device& device, Action action);
+  bool calibrateEndpoint(DeviceId id, Action action, uint8_t steps, ExecutionResult& result);
 
   CommandResolver resolver_;
   LightingState lighting_;

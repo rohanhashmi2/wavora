@@ -4,9 +4,11 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 
 **Milestone 2 baseline:** The owner [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification) after a successful IDE Verify. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
 
-**Milestone 3A:** The firmware now tracks [per-device lighting estimates](docs/architecture.md#estimated-lighting-state) in RAM, starting unknown. These are not exposed over Serial or a network. Original handheld remotes can make the estimates stale. The 3A revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3a-verification-closeout). It has not been physically tested.
+**Milestone 3A:** The firmware tracks [per-device lighting estimates](docs/architecture.md#estimated-lighting-state) in RAM, starting unknown. Original handheld remotes can make them stale. The 3A revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3a-verification-closeout).
 
-**Milestone 3B:** The [lighting planner](docs/architecture.md#normalized-targets-and-relative-plans) maps integer percentages to native levels and calculates bounded relative steps from known estimates. The revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3b-verification-closeout). The planner is not connected to Serial or RF execution, and 3B has not been physically tested.
+**Milestone 3B:** The [lighting planner](docs/architecture.md#normalized-targets-and-relative-plans) maps integer percentages to native levels and calculates bounded relative steps. The revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3b-verification-closeout).
+
+**Milestone 3C is complete.** [Individual calibration and target execution](docs/radio-recovery.md#developer-lighting-commands) passed host tests, Arduino IDE Verify, and [owner-reported functional checks on all four lamps](docs/handoff.md#owner-hardware-verification). The reported levels are Serial estimates, not instrument measurements. Corrupted startup output recurred during upload; the board became responsive, but the cause remains unresolved.
 
 ## Hardware and software
 
@@ -22,6 +24,8 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 ## Use Serial
 
 On a board running Wavora, open Serial Monitor at **115200 baud** and select **Newline** (LF) or **Both NL & CR** (CRLF). Send `m` for the menu, `r1` to turn on the right lamp, `l+` to brighten the left lamp, `tt` to cycle the strip temperature, or `a0` to turn all supported lights off. Commands are case-insensitive; a line is not processed until LF arrives. See the [command and recovery guide](docs/radio-recovery.md#serial-input) and the [RF command reference](docs/rf-reference.md#device-registry).
+
+For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can block for several seconds during RF sequences.
 
 ## Run host tests
 
@@ -42,7 +46,7 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and Serial responses against the original sketch. Failure injection checks cleanup, partial groups, and Serial framing. The standalone state and planner tests check estimate transitions, normalized mapping, and plan bounds without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration ordering, and target execution. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 

@@ -27,9 +27,13 @@ int gpioMode = INPUT;
 int gpioLevel = LOW;
 unsigned int inputModeCalls = 0;
 unsigned int highs = 0;
+unsigned int lightingDelays = 0;
+unsigned int frameBitsSeen = 24;
+uint32_t frameWord = 0;
+std::vector<uint32_t> words;
 std::vector<CommandResult> reports;
 
-void expect(std::initializer_list<Step> steps) {
+void expect(const std::vector<Step>& steps) {
   assert(consumed == expected.size());
   expected = steps;
   consumed = 0;
@@ -42,6 +46,20 @@ void expectSend() {
 void expectUncertain(int cleanupCode) {
   expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0},
           {Call::Standby, -30}, {Call::Standby, cleanupCode}});
+}
+
+void expectSequence(unsigned int successful, RadioOutcome failure = RadioOutcome::Sent) {
+  std::vector<Step> steps;
+  for (unsigned int i = 0; i < successful; ++i) {
+    steps.insert(steps.end(), {{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0}});
+  }
+  if (failure == RadioOutcome::FailedBeforeEmission) {
+    steps.insert(steps.end(), {{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, -22}, {Call::Standby, 0}});
+  } else if (failure == RadioOutcome::Uncertain) {
+    steps.insert(steps.end(), {{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0},
+                              {Call::Standby, -30}, {Call::Standby, 0}});
+  }
+  expect(steps);
 }
 
 void start() {
@@ -390,12 +408,197 @@ void serialFaulted() {
   assert(Serial.input.empty() && highs == 0);
 }
 
+void powerOn(CommandService& service, DeviceId id) {
+  expectSend();
+  assert(service.execute(id, Action::On).status == CommandStatus::Sent);
+}
+
+void checkFullCalibration(CommandService& service, DeviceId id, unsigned int steps,
+                          uint32_t entry, uint32_t warmer, uint32_t dimmer) {
+  const size_t firstWord = words.size();
+  const unsigned int beforeDelays = lightingDelays;
+  const unsigned int count = 2 * steps + (entry != 0 ? 1 : 0);
+  expectSequence(count);
+  const auto result = service.calibrate(id, CalibrationKind::Full);
+  assert(result.status == ExecutionStatus::Completed && result.sentCount == count);
+  expect({});
+  assert(words.size() == firstWord + count && lightingDelays == beforeDelays + count - 1);
+  size_t word = firstWord;
+  if (entry != 0) assert(words[word++] == entry);
+  for (unsigned int i = 0; i < steps; ++i) assert(words[word++] == warmer);
+  for (unsigned int i = 0; i < steps; ++i) assert(words[word++] == dimmer);
+  const auto& state = *service.estimatedState(id);
+  assert(state.power == EstimatedPower::On && state.mode == EstimatedMode::Normal);
+  assert(state.temperature == 0 && state.brightness == 0);
+}
+
+void calibration() {
+  CommandService service;
+  const DeviceId floor = DeviceId::CornerRight;
+  const DeviceId strip = DeviceId::LedStrip;
+  expect({});
+  assert(service.calibrate(floor, CalibrationKind::Full).refusal == PlanStatus::DeviceNotEstimatedOn);
+  assert(service.calibrate(static_cast<DeviceId>(255), CalibrationKind::Full).status == ExecutionStatus::UnknownDevice);
+  expectSend();
+  assert(service.execute(floor, Action::Off).status == CommandStatus::Sent);
+  expect({});
+  assert(service.calibrate(floor, CalibrationKind::Full).refusal == PlanStatus::DeviceNotEstimatedOn);
+  assert(service.calibrate(floor, CalibrationKind::BrightnessOnly).refusal == PlanStatus::DeviceNotEstimatedOn);
+  powerOn(service, floor);
+  expect({});
+  assert(service.calibrate(floor, CalibrationKind::BrightnessOnly).refusal == PlanStatus::NormalModeNotEstablished);
+  assert(service.calibrate(floor, static_cast<CalibrationKind>(255)).refusal == PlanStatus::InvalidRequest);
+  expectSend();
+  assert(service.execute(floor, Action::Night).status == CommandStatus::Sent);
+  checkFullCalibration(service, floor, 6, 0x98CA5E, 0x98CA82, 0x98CA3C);
+  checkFullCalibration(service, floor, 6, 0, 0x98CA82, 0x98CA3C);
+  powerOn(service, strip);
+  expectSend();
+  assert(service.execute(strip, Action::Night).status == CommandStatus::Sent);
+  checkFullCalibration(service, strip, 10, 0xBE5C04, 0xBE5C04, 0xBE5C0F);
+  expectSequence(10);
+  assert(service.executeTarget(strip, LightingDimension::Temperature, 100).status == ExecutionStatus::Completed);
+  const size_t firstWord = words.size();
+  expectSequence(10);
+  const auto result = service.calibrate(strip, CalibrationKind::BrightnessOnly);
+  assert(result.status == ExecutionStatus::Completed && result.sentCount == 10);
+  expect({});
+  assert(words.size() == firstWord + 10);
+  for (size_t i = firstWord; i < words.size(); ++i) assert(words[i] == 0xBE5C0F);
+  assert(service.estimatedState(strip)->temperature == 10 && service.estimatedState(strip)->brightness == 0);
+}
+
+void calibrationFailures() {
+  const DeviceId id = DeviceId::CornerRight;
+  // Fail during entry, during temperature, and during brightness.
+  for (const unsigned int sent : {0u, 2u, 8u}) {
+    CommandService service;
+    powerOn(service, id);
+    expectSend();
+    assert(service.execute(id, Action::Night).status == CommandStatus::Sent);
+    expectSequence(sent, RadioOutcome::FailedBeforeEmission);
+    const auto result = service.calibrate(id, CalibrationKind::Full);
+    expect({});
+    assert(result.status == ExecutionStatus::CommandFailed && result.sentCount == sent);
+    assert(result.lastCommand.radio.outcome == RadioOutcome::FailedBeforeEmission);
+    assert(result.lastCommand.action == (sent == 0 ? Action::Cycle : sent == 2 ? Action::Warmer : Action::Dimmer));
+    const auto& state = *service.estimatedState(id);
+    assert(state.mode == (sent == 0 ? EstimatedMode::Night : EstimatedMode::Normal));
+    assert(state.power == EstimatedPower::On && state.brightness == kUnknownNativeLevel);
+    assert(state.temperature == (sent == 8 ? 0 : kUnknownNativeLevel));
+  }
+  CommandService service;
+  powerOn(service, id);
+  expectSequence(7, RadioOutcome::Uncertain);  // Temperature completed; first Dimmer is uncertain.
+  const auto result = service.calibrate(id, CalibrationKind::Full);
+  expect({});
+  assert(result.status == ExecutionStatus::CommandFailed && result.sentCount == 7);
+  assert(result.lastCommand.action == Action::Dimmer && result.lastCommand.radio.outcome == RadioOutcome::Uncertain);
+  const auto& state = *service.estimatedState(id);
+  assert(state.power == EstimatedPower::Unknown && state.mode == EstimatedMode::Unknown);
+  assert(state.temperature == kUnknownNativeLevel && state.brightness == kUnknownNativeLevel);
+}
+
+void targetExecution() {
+  CommandService service;
+  const DeviceId id = DeviceId::CornerRight;
+  const auto brightness = LightingDimension::Brightness;
+  const auto temperature = LightingDimension::Temperature;
+  powerOn(service, id);
+  expect({});
+  assert(service.executeTarget(id, brightness, 50).refusal == PlanStatus::NormalModeNotEstablished);
+  expectSend();
+  assert(service.execute(id, Action::Cycle).status == CommandStatus::Sent);
+  expect({});
+  assert(service.executeTarget(id, brightness, 50).refusal == PlanStatus::UnknownCurrentLevel);
+  assert(service.executeTarget(id, temperature, -1).refusal == PlanStatus::InvalidRequest);
+  checkFullCalibration(service, id, 6, 0, 0x98CA82, 0x98CA3C);
+  assert(service.executeTarget(id, brightness, 0).status == ExecutionStatus::AlreadyAtTarget);
+
+  const auto runTarget = [&](LightingDimension dimension, int percent, unsigned int count, uint32_t word) {
+    const size_t first = words.size();
+    expectSequence(count);
+    const auto result = service.executeTarget(id, dimension, percent);
+    expect({});
+    assert(result.status == ExecutionStatus::Completed && result.sentCount == count);
+    assert(words.size() == first + count);
+    for (size_t i = first; i < words.size(); ++i) assert(words[i] == word);
+  };
+  runTarget(brightness, 100, 6, 0x98CA2F);
+  runTarget(brightness, 50, 3, 0x98CA3C);
+  assert(service.estimatedState(id)->brightness == 3 && service.estimatedState(id)->temperature == 0);
+  runTarget(temperature, 100, 6, 0x98CA77);
+  runTarget(temperature, 50, 3, 0x98CA82);
+  assert(service.estimatedState(id)->brightness == kUnknownNativeLevel);
+  assert(service.estimatedState(id)->temperature == 3);
+  assert(service.executeTarget(id, brightness, 50).refusal == PlanStatus::UnknownCurrentLevel);
+  assert(service.executeTarget(id, temperature, 50).status == ExecutionStatus::AlreadyAtTarget);
+
+  expectSequence(1, RadioOutcome::FailedBeforeEmission);
+  const auto partial = service.executeTarget(id, temperature, 100);
+  expect({});
+  assert(partial.status == ExecutionStatus::CommandFailed && partial.sentCount == 1);
+  assert(service.estimatedState(id)->temperature == 4);
+  expectSequence(0, RadioOutcome::Uncertain);
+  const auto uncertain = service.executeTarget(id, temperature, 100);
+  expect({});
+  assert(uncertain.status == ExecutionStatus::CommandFailed && uncertain.sentCount == 0);
+  assert(service.estimatedState(id)->temperature == kUnknownNativeLevel);
+  assert(service.estimatedState(id)->power == EstimatedPower::Unknown);
+  assert(service.executeTarget(id, temperature, 100).refusal == PlanStatus::DeviceNotEstimatedOn);
+}
+
+void serialLighting() {
+  expect({});
+  for (const char* invalid : {"r11", "state a", "cal a", "cal r t", "state r x", "set r b 101",
+                              "set r b -1", "set r b +1", "set r b 1.0", "set r b 1000",
+                              "set r b 1 x", "set rr b 1", "set r x 1", "set r b"}) {
+    serial(invalid);
+  }
+  Serial.input = std::string(33, ' ') + "set r b 50\n";
+  for (int i = 0; i < 3; ++i) loop();
+  assert(Serial.input.empty() && words.empty());
+  Serial.input = " StA";
+  loop();
+  assert(Serial.input.empty());
+  serial("Te R\r");
+  serial("cal r");
+  expectSend();
+  serial("r1");
+  expect({});
+  serial("cal r b");
+  expectSequence(13);
+  serial(" cal  r ");
+  expect({});
+  serial("set r b +50");
+  serial("set r b 50 x");
+  expectSequence(3);
+  serial("set r b 50");
+  expectSequence(0, RadioOutcome::FailedBeforeEmission);
+  serial("set r t 100");
+  expectSequence(6);
+  serial("set r t 100");
+  expect({});
+  serial("set r b 50");
+  expectSequence(6);
+  serial("cal r b");
+  expect({});
+  serial("state r");
+  expectSend();
+  serial("r0");
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
   assert(consumed < expected.size() && expected[consumed].call == call);
   if (call == Call::Standby) assert(gpioLevel == LOW);
-  return expected[consumed++].code;
+  const int code = expected[consumed++].code;
+  if (call == Call::DirectTx && code == 0) {
+    frameBitsSeen = 0;
+    frameWord = 0;
+  }
+  return code;
 }
 
 void observeMode(int pin, int mode) {
@@ -408,6 +611,20 @@ void observeWrite(int pin, int level) {
   assert(pin == 4 && gpioMode == OUTPUT);
   gpioLevel = level;
   if (level == HIGH) ++highs;
+}
+
+void observePulseDelay(unsigned int us) {
+  // Capture the first 24 HIGH durations only (not subsequent repeats or strip sync).
+  if (gpioLevel != HIGH || frameBitsSeen >= 24) return;
+  frameWord = (frameWord << 1) | (us >= 1200 ? 1u : 0u);
+  if (++frameBitsSeen == 24) words.push_back(frameWord);
+}
+
+void observeLoopDelay(unsigned long ms) {
+  if (ms == 150) {
+    assert(gpioMode == INPUT && gpioLevel == LOW);
+    ++lightingDelays;
+  }
 }
 
 int main(int argc, char** argv) {
@@ -433,6 +650,14 @@ int main(int argc, char** argv) {
       groupFailure(scenario == "group-uncertain");
     } else if (scenario == "validation") {
       validation();
+    } else if (scenario == "calibration") {
+      calibration();
+    } else if (scenario == "calibration-failures") {
+      calibrationFailures();
+    } else if (scenario == "target-execution") {
+      targetExecution();
+    } else if (scenario == "serial-lighting") {
+      serialLighting();
     } else if (scenario == "serial-lines") {
       serialLines();
     } else if (scenario == "serial-fragments") {

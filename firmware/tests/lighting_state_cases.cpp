@@ -96,8 +96,13 @@ void modesAndOutcomes(const Device& device) {
   fixture.brightness = 3;
   fixture.temperature = 4;
   auto next = nextLightingState(fixture, device, Action::Cycle, RadioOutcome::Sent);
-  assert(next.power == EstimatedPower::On && next.mode == EstimatedMode::Unknown);
+  const auto afterCycle = device.capabilities.temperatureCycle == TemperatureCycle::Native
+    ? EstimatedMode::Normal : EstimatedMode::Unknown;
+  assert(next.power == EstimatedPower::On && next.mode == afterCycle);
   assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);
+  auto night = fixture;
+  night.mode = EstimatedMode::Night;
+  assert(nextLightingState(night, device, Action::Cycle, RadioOutcome::Sent).mode == afterCycle);
   next = nextLightingState(fixture, device, Action::Night, RadioOutcome::Sent);
   assert(next.power == EstimatedPower::On && next.mode == EstimatedMode::Night);
   assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);

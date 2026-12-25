@@ -11,6 +11,58 @@ char lowercase(uint8_t byte) {
   return static_cast<char>(byte >= 'A' && byte <= 'Z' ? byte + ('a' - 'A') : byte);
 }
 
+struct Token {
+  const uint8_t* start;
+  size_t size;
+};
+
+Token takeToken(const uint8_t*& cursor, const uint8_t* end) {
+  while (cursor != end && *cursor == ' ') ++cursor;
+  const uint8_t* start = cursor;
+  while (cursor != end && *cursor != ' ') ++cursor;
+  return {start, static_cast<size_t>(cursor - start)};
+}
+
+bool matches(Token token, const char* word) {
+  for (size_t i = 0; i < token.size; ++i) {
+    if (word[i] == '\0' || lowercase(token.start[i]) != word[i]) return false;
+  }
+  return word[token.size] == '\0';
+}
+
+SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
+  const Token verb = takeToken(cursor, end);
+  const bool state = matches(verb, "state");
+  const bool calibrate = matches(verb, "cal");
+  if (!state && !calibrate && !matches(verb, "set")) return {SerialLineKind::InvalidLength, 0, 0, 0};
+
+  const SerialLine invalid{SerialLineKind::InvalidExtended, 0, 0, 0};
+  const Token key = takeToken(cursor, end);
+  if (key.size != 1) return invalid;
+  const char device = lowercase(*key.start);
+  const Token dimension = takeToken(cursor, end);
+  if (state) return dimension.size == 0 ? SerialLine{SerialLineKind::State, device, 0, 0} : invalid;
+  if (calibrate) {
+    if (dimension.size == 0) return {SerialLineKind::Calibrate, device, 0, 0};
+    if (!matches(dimension, "b") || cursor != end) return invalid;
+    return {SerialLineKind::CalibrateBrightness, device, 0, 0};
+  }
+
+  const bool brightness = matches(dimension, "b");
+  if (!brightness && !matches(dimension, "t")) return invalid;
+  const Token number = takeToken(cursor, end);
+  if (cursor != end || number.size == 0 || number.size > 3) return invalid;
+  unsigned int percent = 0;
+  for (size_t i = 0; i < number.size; ++i) {
+    const uint8_t digit = number.start[i];
+    if (digit < '0' || digit > '9') return invalid;
+    percent = 10 * percent + (digit - '0');
+  }
+  if (percent > 100) return invalid;
+  return {brightness ? SerialLineKind::SetBrightness : SerialLineKind::SetTemperature,
+          device, 0, static_cast<uint8_t>(percent)};
+}
+
 }  // namespace
 
 SerialLine SerialLineParser::push(uint8_t byte) {
@@ -20,14 +72,14 @@ SerialLine SerialLineParser::push(uint8_t byte) {
     } else {
       buffer_[used_++] = byte;
     }
-    return {SerialLineKind::Pending, 0, 0};
+    return {SerialLineKind::Pending, 0, 0, 0};
   }
 
   size_t end = used_;
   used_ = 0;
   if (overflow_) {
     overflow_ = false;
-    return {SerialLineKind::TooLong, 0, 0};
+    return {SerialLineKind::TooLong, 0, 0, 0};
   }
 
   size_t first = 0;
@@ -36,17 +88,17 @@ SerialLine SerialLineParser::push(uint8_t byte) {
 
   for (size_t i = first; i < end; ++i) {
     if (buffer_[i] < ' ' || buffer_[i] > '~') {
-      return {SerialLineKind::InvalidByte, 0, 0};
+      return {SerialLineKind::InvalidByte, 0, 0, 0};
     }
   }
   const size_t length = end - first;
   if (length == 1 && lowercase(buffer_[first]) == 'm') {
-    return {SerialLineKind::Menu, 0, 0};
+    return {SerialLineKind::Menu, 0, 0, 0};
   }
   if (length == 2) {
-    return {SerialLineKind::Command, lowercase(buffer_[first]), lowercase(buffer_[first + 1])};
+    return {SerialLineKind::Command, lowercase(buffer_[first]), lowercase(buffer_[first + 1]), 0};
   }
-  return {SerialLineKind::InvalidLength, 0, 0};
+  return parseExtended(buffer_ + first, buffer_ + end);
 }
 
 }  // namespace wavora

@@ -15,11 +15,17 @@ ARDUINO_WITH_GPIO_OBSERVER = """
 #pragma once
 #define pinMode tracePinMode
 #define digitalWrite traceDigitalWrite
+#define delayMicroseconds traceDelayMicroseconds
+#define delay traceDelay
 #include "parity_arduino.h"
 #undef pinMode
 #undef digitalWrite
+#undef delayMicroseconds
+#undef delay
 void observeMode(int pin, int mode);
 void observeWrite(int pin, int level);
+void observePulseDelay(unsigned int us);
+void observeLoopDelay(unsigned long ms);
 inline void pinMode(int pin, int mode) {
   observeMode(pin, mode);
   tracePinMode(pin, mode);
@@ -27,6 +33,14 @@ inline void pinMode(int pin, int mode) {
 inline void digitalWrite(int pin, int level) {
   observeWrite(pin, level);
   traceDigitalWrite(pin, level);
+}
+inline void delayMicroseconds(unsigned int us) {
+  observePulseDelay(us);
+  traceDelayMicroseconds(us);
+}
+inline void delay(unsigned long ms) {
+  observeLoopDelay(ms);
+  traceDelay(ms);
 }
 """
 
@@ -114,6 +128,32 @@ SERIAL_COUNTS = {
     "serial-overflow": {"serial: Command line too long.": 1, "serial: Enter a two-character command.": 0},
     "serial-faulted": {"serial: Radio unavailable; power-cycle controller and radio.": 3,
                        "===== WAVORA V2 =====": 2},
+    "serial-lighting": {"serial: Enter a two-character command.": 1,
+                        "serial: Invalid lighting request.": 13,
+                        "serial: Use an individual device key: r, l, s, or t.": 2,
+                        "serial: Command line too long.": 1},
+}
+
+LIGHTING_CASES = {
+    "calibration": (),
+    "calibration-failures": (),
+    "target-execution": (),
+    "serial-lighting": (
+        "Enter a two-character command.",
+        "Corner Right state (not acknowledged)",
+        "Power: unknown",
+        "Calibration refused: device is not estimated on.",
+        "Corner Right -> ON | 0x98CA41",
+        "Brightness calibration refused: estimated normal mode is not established.",
+        "Calibration complete (estimated; not acknowledged): 13 commands sent.",
+        "Target complete (estimated; not acknowledged): 3 commands sent.",
+        "Target failed after 0 successful sends; sequence stopped.",
+        "Target complete (estimated; not acknowledged): 6 commands sent.",
+        "Target refused: estimated level is unknown; calibrate explicitly.",
+        "Brightness calibration complete (estimated; not acknowledged): 6 commands sent.",
+        "Temperature: estimated 100% (native 6/6)",
+        "Corner Right -> OFF | 0x98CA1A",
+    ),
 }
 
 
@@ -140,7 +180,7 @@ def main():
             ],
             check=True,
         )
-        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items()):
+        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items()):
             run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
@@ -161,6 +201,7 @@ def main():
             print(f"PASS {scenario}")
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
+        print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")
 
 
 if __name__ == "__main__":

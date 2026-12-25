@@ -50,7 +50,9 @@ EstimatedLightingState nextLightingState(EstimatedLightingState prior, const Dev
       // Neither a native mode nor a nominal strip preset gives a native index.
       prior.brightness = kUnknownNativeLevel;
       prior.temperature = kUnknownNativeLevel;
-      prior.mode = EstimatedMode::Unknown;
+      // Owner-observed native floor-lamp cycling exits night mode.
+      prior.mode = on && caps.temperatureCycle == TemperatureCycle::Native
+        ? EstimatedMode::Normal : EstimatedMode::Unknown;
       break;
     case Action::Night:
       if (caps.nightMode) {
@@ -76,6 +78,17 @@ void LightingState::observe(DeviceId id, Action action, RadioOutcome outcome) {
   const Device* device = findDeviceById(id);
   if (device != nullptr) {
     estimates_[index] = nextLightingState(estimates_[index], *device, action, outcome);
+  }
+}
+
+void LightingState::updateCalibrationLevel(DeviceId id, Action towardEndpoint, bool complete) {
+  // Private to CommandService, which has already validated this registry ID and phase.
+  auto& state = estimates_[static_cast<size_t>(id)];
+  const uint8_t level = complete ? 0 : kUnknownNativeLevel;
+  if (towardEndpoint == Action::Warmer) {
+    state.temperature = level;
+  } else if (towardEndpoint == Action::Dimmer) {
+    state.brightness = level;
   }
 }
 

@@ -89,6 +89,92 @@ void setup() {
   printMenu();
 }
 
+static void reportLevel(const char* label, uint8_t level, uint8_t levels) {
+  uint8_t percent;
+  if (nativeLevelToPercent(level, levels, percent)) {
+    Serial.printf("%s: estimated %u%% (native %u/%u)\n", label,
+                  static_cast<unsigned int>(percent), static_cast<unsigned int>(level),
+                  static_cast<unsigned int>(levels - 1));
+  } else {
+    Serial.printf("%s: unknown\n", label);
+  }
+}
+
+static void reportState(const wavora::Device& device) {
+  const auto& state = *commands.estimatedState(device.id);
+  const char* power = state.power == EstimatedPower::On ? "estimated on"
+    : state.power == EstimatedPower::Off ? "estimated off" : "unknown";
+  const char* mode = state.mode == EstimatedMode::Normal ? "estimated normal"
+    : state.mode == EstimatedMode::Night ? "estimated night" : "unknown";
+  Serial.printf("%s state (not acknowledged)\nPower: %s\nMode: %s\n", device.name, power, mode);
+  reportLevel("Brightness", state.brightness, device.capabilities.brightnessLevels);
+  reportLevel("Temperature", state.temperature, device.capabilities.temperatureLevels);
+}
+
+static const char* refusalText(wavora::PlanStatus status) {
+  switch (status) {
+    case PlanStatus::UnsupportedCapability: return "unsupported capability";
+    case PlanStatus::DeviceNotEstimatedOn: return "device is not estimated on";
+    case PlanStatus::NormalModeNotEstablished: return "estimated normal mode is not established";
+    case PlanStatus::UnknownCurrentLevel: return "estimated level is unknown; calibrate explicitly";
+    default: return "invalid request";
+  }
+}
+
+static void reportExecution(const char* operation, const wavora::ExecutionResult& result) {
+  switch (result.status) {
+    case ExecutionStatus::Completed:
+      Serial.printf("%s complete (estimated; not acknowledged): %u commands sent.\n",
+                    operation, static_cast<unsigned int>(result.sentCount));
+      break;
+    case ExecutionStatus::AlreadyAtTarget:
+      Serial.println("Already at estimated target; no command sent.");
+      break;
+    case ExecutionStatus::UnknownDevice:
+      Serial.println("Unknown device.");
+      break;
+    case ExecutionStatus::Rejected:
+      Serial.printf("%s refused: %s.\n", operation, refusalText(result.refusal));
+      break;
+    case ExecutionStatus::CommandFailed:
+      reportCommand(result.lastCommand);
+      Serial.printf("%s failed after %u successful sends; sequence stopped.\n",
+                    operation, static_cast<unsigned int>(result.sentCount));
+      break;
+    case ExecutionStatus::StateChanged:
+      Serial.printf("%s stopped: estimate no longer matches the sequence.\n", operation);
+      break;
+  }
+}
+
+static void handleLightingRequest(const wavora::SerialLine& line) {
+  const Device* device = findDeviceBySerialKey(line.device);
+  if (device == nullptr) {
+    Serial.println("Use an individual device key: r, l, s, or t.");
+    return;
+  }
+  switch (line.kind) {
+    case SerialLineKind::State:
+      reportState(*device);
+      break;
+    case SerialLineKind::Calibrate:
+      reportExecution("Calibration", commands.calibrate(device->id, CalibrationKind::Full));
+      break;
+    case SerialLineKind::CalibrateBrightness:
+      reportExecution("Brightness calibration", commands.calibrate(device->id, CalibrationKind::BrightnessOnly));
+      break;
+    case SerialLineKind::SetBrightness:
+    case SerialLineKind::SetTemperature: {
+      const auto dimension = line.kind == SerialLineKind::SetBrightness
+        ? LightingDimension::Brightness : LightingDimension::Temperature;
+      reportExecution("Target", commands.executeTarget(device->id, dimension, line.percent));
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 static void handleSerialLine(const SerialLine& line) {
   switch (line.kind) {
     case SerialLineKind::Pending:
@@ -102,11 +188,21 @@ static void handleSerialLine(const SerialLine& line) {
     case SerialLineKind::InvalidByte:
       Serial.println("Invalid character in command.");
       return;
+    case SerialLineKind::InvalidExtended:
+      Serial.println("Invalid lighting request.");
+      return;
     case SerialLineKind::TooLong:
       Serial.println("Command line too long.");
       return;
     case SerialLineKind::Command:
       break;
+    case SerialLineKind::State:
+    case SerialLineKind::Calibrate:
+    case SerialLineKind::CalibrateBrightness:
+    case SerialLineKind::SetBrightness:
+    case SerialLineKind::SetTemperature:
+      handleLightingRequest(line);
+      return;
   }
 
   Action action;

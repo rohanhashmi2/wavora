@@ -83,6 +83,16 @@ OOK via CC1101 asynchronous direct TX; nominal output power setting 0 dBm. Floor
 
 The [3A estimate model](architecture.md#estimated-lighting-state) uses the measured counts as ordinal native levels, not equal physical brightness increments or exact intermediate Kelvin values. The strip's three nominal preset commands do not establish native temperature indices or predict the next night-light color. The controller does not observe handheld remote commands or receive state feedback from the lamps.
 
+### Owner observations for Milestone 3C
+
+The owner made these observations using **2C.3**, not the 3C sequence implementation:
+
+- All four lamps clamped at both brightness and temperature endpoints. Each floor lamp has seven levels (six steps); the strip has eleven levels (ten steps).
+- Native temperature cycling exited night mode on all three floor lamps and restored adjustable brightness. A relative temperature adjustment exited night mode on the LED strip.
+- The Spiral lamp was set to minimum brightness at its warm preset and maximum brightness at its cool preset. Revisiting the presets restored their respective brightness. This establishes that the settings cannot be assumed independent under those conditions, not how the lamp stores them. Apply temperature before calibrating or setting brightness.
+
+These are observed lamp responses, not acknowledgments or instrument measurements. [3C calibration](architecture.md#individual-calibration-and-target-execution) uses these observations to establish estimated endpoints. In separate [3C functional checks](handoff.md#owner-hardware-verification), the owner reported full calibration in 13 sends for Corner Right and 21 for the LED strip; the strip's 50% brightness target took five steps from the calibrated minimum. The 150 ms command gap worked during those checks. The final 50% brightness and 100% temperature values on all four lamps were Serial estimates, not measured output or evidence of cross-device matching.
+
 ## Diagnostic tools and original firmware
 
 Preserve the actual saved sketches before making edits. The referenced historical filenames may have LUMI or WAVORA prefixes; import the user's real files and do not fabricate them.
@@ -94,6 +104,6 @@ Preserve the actual saved sketches before making edits. The referenced historica
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 
 ## Development status
-The original controller and diagnostic sketches are preserved. The owner reported successful upload, flash verification, and [physical command checks](handoff.md#milestone-2-physical-verification) on committed 2C.3. The [current modular sketch](../firmware/wavora/wavora.ino) passed 3A host regression tests; its estimate model has not yet been verified on the ESP32. The cause of the initial Serial corruption and apparent resets was not identified. The checks do not establish instrument-measured waveform timing, long-duration reliability, or lamp acknowledgment.
+The original controller and diagnostic sketches are preserved. The owner reported successful upload, flash verification, and [physical command checks](handoff.md#milestone-2-physical-verification) on committed 2C.3. The [current modular sketch](../firmware/wavora/wavora.ino) passed 3C host regression tests, owner IDE Verify, and owner-reported hardware checks of calibration and target execution. Corrupted Serial startup output recurred during the 3C upload; the board subsequently became responsive, but the cause remains unresolved. The checks do not establish instrument-measured waveform timing, long-duration reliability, or lamp acknowledgment.
 
 The [standalone ESP32 web interface and local API](architecture.md) are planned, not implemented. Do not replace the running firmware until the owner chooses to flash and can verify it on hardware.

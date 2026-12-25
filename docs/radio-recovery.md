@@ -24,3 +24,14 @@ Use 115200 baud and select **Newline** or **Both NL & CR**. Input is case-insens
 The sketch reads at most 16 available bytes and handles at most one complete line per loop. A line can have up to 32 bytes before LF, including spaces and any CR. If a line exceeds that limit, all remaining bytes up to LF are discarded and one `Command line too long.` rejection is printed. Embedded non-printable or non-ASCII bytes are rejected; empty lines and malformed commands do not send RF.
 
 There is no partial-line timeout. Unfinished input stays buffered until LF or restart, and sitting idle never executes it. If you did not intend to complete a pending line, restart to discard it without submitting it. An already-oversized line can be cleared by sending LF, which rejects it without sending RF.
+
+### Developer lighting commands
+
+Use one lamp key (`r`, `l`, `s`, or `t`); these commands do not accept `a`. Separate tokens with spaces. Percentages are one to three decimal digits representing `0–100`; signs, decimal points, and extra tokens are rejected.
+
+- `state r` — show estimated power, mode, native levels and their normalized percentages, or `unknown`. Sends nothing.
+- `cal r` — explicitly calibrate the warmest temperature, then minimum brightness. It may first exit night mode. Requires estimated power on; it never powers on implicitly.
+- `cal r b` — calibrate minimum brightness without sending a temperature command. Requires estimated power on and estimated normal mode.
+- `set r b 50` or `set r t 80` — set one normalized brightness or temperature target using relative commands. A known estimate in normal mode is required; calibrate explicitly if the level is unknown. A temperature change invalidates brightness, so use `cal r b` before setting brightness again if that estimate is unknown. Brightness 0% is minimum, not off.
+
+Commands report completion or refusal. Completion is an estimate based on successful RF sends, not lamp acknowledgment. On the first failure the sequence stops; if emission was uncertain, the relevant lamp's estimates become unknown and the command is never automatically replayed. The synchronous [sequence limits and pacing](architecture.md#individual-calibration-and-target-execution) apply; wait for the result before sending another line.

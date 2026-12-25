@@ -28,6 +28,9 @@ class LightingState {
   void observe(DeviceId id, Action action, RadioOutcome outcome);
 
  private:
+  friend class CommandService;
+  // Only the completed calibration phase may establish an endpoint.
+  void updateCalibrationLevel(DeviceId id, Action towardEndpoint, bool complete);
   // Indexed by the explicit DeviceId values, not the registry's dispatch order.
   EstimatedLightingState estimates_[kDeviceCount]{};
 };
