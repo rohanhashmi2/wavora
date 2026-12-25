@@ -75,6 +75,12 @@ OOK via CC1101 asynchronous direct TX; nominal output power setting 0 dBm. Floor
 - Resync: user-approved operation; use repeated endpoint commands (test clamping), then a bounded sequence of steps; avoid altering unaffected power or CCT/brightness unless explicitly requested. Verify endpoint behavior on physical hardware before marking calibrated.
 - Temperature and brightness controls should not implicitly power on an off device; decide whether to defer or disable in the UI. Never claim state feedback we do not have.
 
+### Milestone 2 device observations
+
+- **Spiral lamp:** The owner observed that some temperature presets retained a lower brightness when cycling between presets. Per-temperature brightness memory is one hypothesis; the lamp's internal implementation is not confirmed.
+- **LED strip:** The owner observed both warm and white variants of native night mode. In the observed sequence, `tw` produced warm normal light; `tn` produced white night light; another `tn` produced warm night light; `tc` produced cool white normal light; and `tn` then produced warm night light. Do not infer fixed alternation or assume a temperature change determines the next night-light color.
+- **Group commands:** All eight group commands controlled all four lights in the owner's check. Matching absolute temperature and brightness across devices remains future lighting-engine work.
+
 ## Diagnostic tools and original firmware
 
 Preserve the actual saved sketches before making edits. The referenced historical filenames may have LUMI or WAVORA prefixes; import the user's real files and do not fabricate them.
@@ -86,6 +92,6 @@ Preserve the actual saved sketches before making edits. The referenced historica
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 
 ## Development status
-The original controller and diagnostic sketches are preserved. The owner reported a successful Arduino IDE Verify of the modular controller before the lowercase rename. The [current sketch](../firmware/wavora/wavora.ino) passed the [host parity rerun](handoff.md#2c1-closeout-and-rename). These checks do not establish on-air timing or lamp response; physical verification of the modular firmware remains pending.
+The original controller and diagnostic sketches are preserved. The [current modular sketch](../firmware/wavora/wavora.ino) passed host regression tests, and the owner reported successful upload, flash verification, and [physical command checks](handoff.md#milestone-2-physical-verification) on committed 2C.3. The cause of the initial Serial corruption and apparent resets was not identified. The checks do not establish instrument-measured waveform timing, long-duration reliability, or lamp acknowledgment.
 
 The [standalone ESP32 web interface and local API](architecture.md) are planned, not implemented. Do not replace the running firmware until the owner chooses to flash and can verify it on hardware.

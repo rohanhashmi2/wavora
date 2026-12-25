@@ -45,8 +45,8 @@ wavora/
 
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
-2. Modular firmware: maintain legacy snapshot, choose toolchain, add registry/encoding/TX parity tests and serial compatibility; compile; owner verifies physical lamp behavior.
-3. Local API and persistence: validate requests, queue, state tracking, mock contract tests; owner verifies LAN use.
+2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
+3. **Local API and persistence — not started:** validate requests, queue, state tracking, mock contract tests; owner verifies LAN use.
 4. UI mock: follow design system, implement fixed scenes, grouping/detach, rename, global/individual controls; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.

@@ -2,7 +2,7 @@
 
 Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three supported floor lamps and an LED strip, individually or as a group, over USB Serial. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
 
-**The modular firmware has passed Arduino IDE Verify and host regression tests. Physical verification of the modular firmware is still outstanding.**
+**Milestone 2 is complete.** The modular firmware passed Arduino IDE Verify and host regression tests. The owner also [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification), including individual and group controls and all three strip temperature presets. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
 
 ## Hardware and software
 
@@ -48,6 +48,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 ## Roadmap
 
-Physically verify the modular firmware before integrating the standalone web controller. The planned ESP32-hosted app will serve a static React/Vite frontend and a same-origin C++ REST API, with LittleFS proposed for web assets, NVS for settings, and `wavora.local` with IP fallback. Networking, the API, and the web UI are not implemented. The planned runtime requires no laptop or external server.
+The next planned milestone is a local API and persistence. The standalone ESP32 app will serve a static React/Vite frontend and a same-origin C++ REST API, with LittleFS proposed for web assets, NVS for settings, and `wavora.local` with IP fallback. Matching absolute brightness and temperature across devices remains future lighting-engine work. Networking, the API, and the web UI are not implemented. The planned runtime requires no laptop or external server.
 
 No repository license has been selected.
