@@ -175,6 +175,10 @@ void uncertainOrdinaryCommands() {
 
 void cleanupFault(bool emitted) {
   CommandService service;
+  expectSend();
+  assert(service.execute(DeviceId::Spiral, Action::Off).status == CommandStatus::Sent);
+  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
+  const unsigned int before = highs;
   if (emitted) {
     expectUncertain(-90);
   } else {
@@ -190,16 +194,21 @@ void cleanupFault(bool emitted) {
   const auto blocked = service.execute(DeviceId::Spiral, Action::On);
   assert(blocked.status == CommandStatus::RadioError && blocked.radio.outcome == RadioOutcome::Unavailable);
   assert(blocked.radio.code == code && blocked.radio.cleanupCode == -90);
+  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
   service.executeAll(Action::On, report);
   assert(reports.size() == 1 && reports[0].radio.outcome == RadioOutcome::Unavailable);
   assert(rf::begin().outcome == RadioOutcome::Unavailable);
   serial("m");
   serial("t1");
-  assert(highs == (emitted ? 120u : 0u));
+  assert(highs == before + (emitted ? 120u : 0u));
 }
 
 void groupFailure(bool uncertain) {
   CommandService service;
+  expectSend();
+  assert(service.execute(DeviceId::CornerLeft, Action::Off).status == CommandStatus::Sent);
+  assert(service.estimatedState(DeviceId::CornerLeft)->power == EstimatedPower::Off);
+  const unsigned int before = highs;
   if (uncertain) {
     expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0},
             {Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0},
@@ -210,13 +219,18 @@ void groupFailure(bool uncertain) {
   }
   service.executeAll(Action::On, report);
   expect({});
-  assert(reports.size() == 2 && highs == (uncertain ? 240u : 120u));
+  assert(reports.size() == 2 && highs == before + (uncertain ? 240u : 120u));
   assert(reports[0].status == CommandStatus::Sent && reports[0].device->id == DeviceId::CornerRight);
   assert(reports[1].status == CommandStatus::RadioError && reports[1].device->id == DeviceId::CornerLeft);
   assert(reports[1].radio.outcome ==
          (uncertain ? RadioOutcome::Uncertain : RadioOutcome::FailedBeforeEmission));
   assert(reports[1].radio.available && reports[1].radio.code == (uncertain ? -30 : -21));
   assert(gpioMode == INPUT && gpioLevel == LOW);
+  assert(service.estimatedState(DeviceId::CornerRight)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::CornerLeft)->power ==
+         (uncertain ? EstimatedPower::Unknown : EstimatedPower::Off));
+  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(DeviceId::LedStrip)->power == EstimatedPower::Unknown);
   stripSend(service, Action::Cycle, 0xBE5C07);
 }
 

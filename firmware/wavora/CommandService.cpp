@@ -19,12 +19,10 @@ CommandResult CommandService::execute(DeviceId id, Action action) {
   if (!isValidAction(action)) {
     return {CommandStatus::InvalidAction, nullptr, action, 0, {}};
   }
-  for (const Device& device : kDevices) {
-    if (device.id == id) {
-      return executeDevice(device, action);
-    }
-  }
-  return {CommandStatus::UnknownDevice, nullptr, action, 0, {}};
+  const Device* device = findDeviceById(id);
+  return device != nullptr
+    ? executeDevice(*device, action)
+    : CommandResult{CommandStatus::UnknownDevice, nullptr, action, 0, {}};
 }
 
 void CommandService::executeAll(Action action, CommandReporter& report) {
@@ -59,6 +57,7 @@ CommandResult CommandService::executeDevice(const Device& device, Action action)
   }
 
   const RadioResult radio = rf::transmit(device, command.word);
+  lighting_.observe(device.id, action, radio.outcome);
   if (radio.outcome == RadioOutcome::Sent) {
     resolver_.commit(command.cycleChange);
     return {CommandStatus::Sent, &device, action, command.word, radio};

@@ -37,6 +37,19 @@ wavora/
 - API contract later: GET health/devices, PATCH display name, POST explicit device actions and level targets, group/scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
 - UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, responsive and accessible controls, fixed scenes, grouping/detach, renaming, exclusions, and global/individual controls. Use the same typed API contract for a clearly labeled mock transport and the on-device UI. Preserve power-only scenes and distinguish pending, offline, estimated, mixed, and unknown states without fabricating confirmation.
 
+## Estimated lighting state
+
+Milestone 3A adds typed device capabilities and a fixed-size, RAM-only estimate for each stable `DeviceId`. `CommandService` owns the model and exposes `estimatedState(id)` as a read-only view (`nullptr` for an invalid ID). Query it under the same synchronous, non-reentrant contract as dispatch. The display name, registry order, and strip's next software cycle preset are not physical state.
+
+All fields start unknown. Known native indices are zero-based: dimmest to brightest and warmest to coolest, `0–6` for the floor lamps and `0–10` for the strip. Index zero is not off. Indices are ordinal, not calibrated light output or Kelvin. The strip's verified preset commands are listed separately from its native levels.
+
+- **Sent ON/OFF:** estimate the requested power and clear brightness, temperature, and mode; retention across power commands is not assumed.
+- **Sent relative adjustment:** step a known in-range index only when estimated on and in normal mode. Model arithmetic clamps at the endpoints; it does not establish physical saturation. Temperature changes discard brightness because the resulting level is not established. A temperature adjustment on an estimated-on strip marks normal mode based on the observed exit from night mode, but does not infer a temperature index.
+- **Sent cycle or night:** discard both levels. Cycle leaves mode unknown; night marks an estimated-on lamp as night without choosing a color. Non-power commands do not infer a power change.
+- **Pre-emission failure or unavailable:** preserve the estimate. **Uncertain:** invalidate the entire attempted lamp's estimate. Groups apply outcomes per attempted lamp; unattempted lamps keep their prior state.
+
+No commands establish an absolute native level in this milestone; non-unknown level inputs are explicit host test fixtures. No calibration or resynchronization is sent. The original handheld remotes, missed packets, or lamp restarts can make estimates stale. None of these states represent lamp acknowledgment.
+
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. Serial and HTTP submit bounded requests; group commands are serialized, and queue saturation must be reported. Bound retries and never blindly repeat a relative adjustment.
@@ -46,7 +59,7 @@ wavora/
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
-3. **Local API and persistence — not started:** validate requests, queue, state tracking, mock contract tests; owner verifies LAN use.
+3. **Local API and persistence:** 3A adds device capabilities and estimated state. Local API, queues, persistence, mock contract tests, and LAN verification have not started.
 4. UI mock: follow design system, implement fixed scenes, grouping/detach, rename, global/individual controls; owner reviews desktop and mobile screenshots.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.

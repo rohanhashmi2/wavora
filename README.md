@@ -2,7 +2,9 @@
 
 Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three supported floor lamps and an LED strip, individually or as a group, over USB Serial. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
 
-**Milestone 2 is complete.** The modular firmware passed Arduino IDE Verify and host regression tests. The owner also [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification), including individual and group controls and all three strip temperature presets. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
+**Milestone 2 baseline:** The owner [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification) after a successful IDE Verify. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
+
+**Milestone 3A:** The firmware now tracks [per-device lighting estimates](docs/architecture.md#estimated-lighting-state) in RAM, starting unknown. These are not exposed over Serial or a network. Original handheld remotes can make the estimates stale. The 3A revision passed host tests and [owner Arduino IDE Verify](docs/handoff.md#milestone-3a-verification-closeout). It has not been physically tested.
 
 ## Hardware and software
 
@@ -26,9 +28,10 @@ Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP3
 ```sh
 python3 firmware/tests/verify_legacy_parity.py
 python3 firmware/tests/verify_radio_failures.py
+python3 firmware/tests/verify_lighting_state.py
 ```
 
-The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun both commands:
+The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun the test commands:
 
 ```sh
 export TMPDIR=/tmp
@@ -36,11 +39,11 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and Serial responses against the original sketch. Failure injection checks radio cleanup, command state, and Serial framing. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and Serial responses against the original sketch. Failure injection checks cleanup, partial groups, and Serial framing. The standalone state test checks capabilities and estimate transitions without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
-- [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve them; `RfTransmitter` drives the CC1101.
+- [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfTransmitter` drives the CC1101.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
 - [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.

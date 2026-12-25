@@ -81,6 +81,8 @@ OOK via CC1101 asynchronous direct TX; nominal output power setting 0 dBm. Floor
 - **LED strip:** The owner observed both warm and white variants of native night mode. In the observed sequence, `tw` produced warm normal light; `tn` produced white night light; another `tn` produced warm night light; `tc` produced cool white normal light; and `tn` then produced warm night light. Do not infer fixed alternation or assume a temperature change determines the next night-light color.
 - **Group commands:** All eight group commands controlled all four lights in the owner's check. Matching absolute temperature and brightness across devices remains future lighting-engine work.
 
+The [3A estimate model](architecture.md#estimated-lighting-state) uses the measured counts as ordinal native levels, not equal physical brightness increments or exact intermediate Kelvin values. The strip's three nominal preset commands do not establish native temperature indices or predict the next night-light color. The controller does not observe handheld remote commands or receive state feedback from the lamps.
+
 ## Diagnostic tools and original firmware
 
 Preserve the actual saved sketches before making edits. The referenced historical filenames may have LUMI or WAVORA prefixes; import the user's real files and do not fabricate them.
@@ -92,6 +94,6 @@ Preserve the actual saved sketches before making edits. The referenced historica
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 
 ## Development status
-The original controller and diagnostic sketches are preserved. The [current modular sketch](../firmware/wavora/wavora.ino) passed host regression tests, and the owner reported successful upload, flash verification, and [physical command checks](handoff.md#milestone-2-physical-verification) on committed 2C.3. The cause of the initial Serial corruption and apparent resets was not identified. The checks do not establish instrument-measured waveform timing, long-duration reliability, or lamp acknowledgment.
+The original controller and diagnostic sketches are preserved. The owner reported successful upload, flash verification, and [physical command checks](handoff.md#milestone-2-physical-verification) on committed 2C.3. The [current modular sketch](../firmware/wavora/wavora.ino) passed 3A host regression tests; its estimate model has not yet been verified on the ESP32. The cause of the initial Serial corruption and apparent resets was not identified. The checks do not establish instrument-measured waveform timing, long-duration reliability, or lamp acknowledgment.
 
 The [standalone ESP32 web interface and local API](architecture.md) are planned, not implemented. Do not replace the running firmware until the owner chooses to flash and can verify it on hardware.

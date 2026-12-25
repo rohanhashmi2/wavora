@@ -1,12 +1,6 @@
 #include "CommandResolver.h"
 
 namespace wavora {
-namespace {
-
-constexpr uint8_t kStripPresets[] = {0x07, 0x09, 0x0C};  // 2700, 4000, 6500 K
-constexpr size_t kStripPresetCount = sizeof(kStripPresets) / sizeof(kStripPresets[0]);
-
-}  // namespace
 
 PreparedCommand CommandResolver::prepare(const Device& device, Action action) const {
   if (!isValidAction(action)) {
@@ -17,10 +11,10 @@ PreparedCommand CommandResolver::prepare(const Device& device, Action action) co
   CycleChange change = CycleChange::None;
   if (device.id == DeviceId::LedStrip) {
     if (action == Action::Cycle) {
-      if (nextStripPreset_ >= kStripPresetCount) {
+      if (nextStripPreset_ >= device.capabilities.temperaturePresetCount) {
         return {PrepareStatus::CycleUnknown, 0, CycleChange::None};
       }
-      command = kStripPresets[nextStripPreset_];
+      command = device.capabilities.temperaturePresets[nextStripPreset_].command;
       change = CycleChange::Advance;
     } else if (action == Action::Warmer || action == Action::Cooler || action == Action::Night) {
       change = CycleChange::Reset;

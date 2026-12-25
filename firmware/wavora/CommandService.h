@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CommandResolver.h"
+#include "LightingState.h"
 #include "RfTransmitter.h"
 
 namespace wavora {
@@ -30,11 +31,13 @@ class CommandService {
   CommandResult execute(DeviceId id, Action action);
   // Report each result before its inter-device delay. Stop on a radio error.
   void executeAll(Action action, CommandReporter& report);
+  const EstimatedLightingState* estimatedState(DeviceId id) const { return lighting_.find(id); }
 
  private:
   CommandResult executeDevice(const Device& device, Action action);
 
   CommandResolver resolver_;
+  LightingState lighting_;
 };
 
 }  // namespace wavora
