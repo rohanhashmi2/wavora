@@ -1,6 +1,11 @@
-# Proposed architecture and milestones
+# Approved architecture and milestones
 
-This is a proposal, not implemented code. Keep the first phase small. Prefer the existing Arduino toolchain first; PlatformIO may be adopted only after proving compatible RadioLib 8.0.0 / Arduino ESP32 4.0.0 builds and RF parity. No NestJS, database, message broker, cloud or Docker dependency needed for initial local use.
+Wavora will be a standalone application hosted by the existing ESP32/CC1101 controller. The standalone web and API features are approved direction, not implemented code. Keep the existing Arduino toolchain; PlatformIO may be adopted only after proving compatible RadioLib 8.0.0 / Arduino ESP32 4.0.0 builds and RF parity.
+
+## Standalone runtime
+- Build the frontend with React, Vite, strict TypeScript, and Tailwind. The ESP32 serves the compiled static assets and an embedded C++ REST API from the same origin. The browser uses relative API URLs; no reverse proxy, separate server, or cross-origin setup is required.
+- Use LittleFS as the proposed web asset storage and ESP32 NVS (via Preferences) for small persistent configuration. USB is the initial firmware update path; OTA is not part of this phase.
+- Use `wavora.local` on the local network via mDNS, with the ESP32's LAN IP as a fallback where mDNS is unavailable. A phone or computer can open the web UI in a browser, but no laptop, Node.js or Next.js server, cloud, database, or additional hardware is required at runtime. Development machines are for building and USB updates only.
 
 ## Target repository
 ```text
@@ -16,21 +21,27 @@ wavora/
     handoff.md
   firmware/
     legacy/            # actual verified controller snapshot
-    ...                # modular firmware, layout depends on selected toolchain
+    Wavora/            # modular Arduino firmware
+    tests/             # host-side firmware checks
   tools/
     frequency-scanner/ # actual working .ino + matching parent directory
     pulse-capture/     # actual working .ino + matching parent directory
-  web/                 # Next.js, TypeScript, shared component tokens (later)
+  web/                 # React/Vite frontend source (later)
   .github/workflows/   # CI as commands become real
 ```
 
 ## Boundaries
-- Firmware: radio driver, protocol encoder, device/command registry, serialized TX service, serial adapter initially. Separate pure frame generation from GPIO timing and hardware functions so native unit tests can inspect frame construction. Retain proven 5 repetitions, frequency, output power, pins, gaps.
-- Next phase: hub HTTP API on trusted LAN; local Next.js server on user's computer proxies requests to hub address from server-only configuration. No browser-to-ESP CORS dependency. Use a typed mock transport for UI work. Do not expose either service publicly; validate commands and add local access control before wider LAN deployment. Decide host/binding, authentication and CSRF/origin protections explicitly before enabling real controls.
-- Device configuration (stable IDs, mutable names, groups, preferences): one authoritative persistent source, proposed ESP32 Preferences/NVS for small configuration; evaluate with actual firmware implementation. No per-slider-move flash writes. Separate user desired configuration from estimated runtime state. Start unknown after restart rather than trusting old physical state.
-- State/sync: use 7/11 level counts; endpoints need saturation testing. Serialize all radio operations including groups. A send means requested waveform emitted, not device state confirmed. Bound retries; avoid blindly repeating relative commands. Resync must be user initiated, preserve power state when possible and announce if a baseline alters other values.
+- Firmware: radio driver, protocol encoder, device/command registry, serialized TX service, and Serial adapter. Separate pure frame logic from GPIO timing and hardware functions so native tests can inspect frame construction. Retain the proven five repetitions, frequencies, output power, pins, and gaps.
+- Device configuration (stable IDs, mutable names, groups, preferences): NVS is the authoritative persistent source for small settings. No per-slider-move flash writes. Separate desired configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
+- State/sync: use 7/11 level counts; endpoints need saturation testing. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated, preserve power state when possible, and announce if a baseline alters other values.
 - API contract later: GET health/devices, PATCH display name, POST explicit device actions and level targets, group/scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
-- UI: Next.js App Router, strict TypeScript, Tailwind/CSS tokens and small reusable components. Keep Next server hosting separate from ESP32. No cloud hosting requirement.
+- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, responsive and accessible controls, fixed scenes, grouping/detach, renaming, exclusions, and global/individual controls. Use the same typed API contract for a clearly labeled mock transport and the on-device UI. Preserve power-only scenes and distinguish pending, offline, estimated, mixed, and unknown states without fabricating confirmation.
+
+## Constraints to verify before integration
+- **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
+- **RF ownership:** one execution path owns the radio and command state. Serial and HTTP submit bounded requests; group commands are serialized, and queue saturation must be reported. Bound retries and never blindly repeat a relative adjustment.
+- **Wi-Fi and pulse timing:** Wi-Fi activity and scheduling can introduce timing jitter. Compare physical pulse timing and lamp response with Wi-Fi off, idle, and under load before treating the networked build as RF-equivalent. Host mock traces do not prove on-air timing.
+- **Local access:** do not expose the ESP32 API to the internet. Define LAN binding, authentication, and CSRF/origin protections before enabling real controls; same-origin hosting is not access control. Validate requests and reject arbitrary RF input. Never commit credentials or tokens to Git, including in firmware, frontend assets, or example configs.
 
 ## Milestones
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.

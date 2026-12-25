@@ -1,18 +1,30 @@
 # Wavora
 
-Wavora is a local-first lighting controller built around an ESP32 and a CC1101 radio. This milestone archives the original Arduino sketches and project documentation. There is no web app or hub API yet.
+*Atmosphere, engineered.*
+
+Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio.
+
+## Current firmware
+
+The [modular Arduino sketch](firmware/Wavora/Wavora.ino) controls supported lamps and an LED strip through the Serial Monitor. It preserves the legacy RF commands and Serial behavior while separating the device registry, action definitions, protocol constants, and strip temperature-cycle state. Lamp state is not confirmed by the radio.
+
+The modular sketch compiled in Arduino IDE, and host regression tests matched the legacy command and GPIO call traces. **Physical verification of the modular firmware remains pending.**
+
+## Hardware and Arduino setup
+
+- Hardware: ESP32-WROOM-32 development board, CC1101 433 MHz module with an antenna, jumper wires, and a USB data cable. See the [RF reference](docs/rf-reference.md) for wiring and precautions, including the CC1101's 3.3 V supply.
+- Documented toolchain: Arduino IDE 2.3.11, Espressif Arduino ESP32 board package 4.0.0, and RadioLib 8.0.0. Select **DOIT ESP32 DEVKIT V1** and open `firmware/Wavora/Wavora.ino`. Use **Verify** to compile without uploading. The Serial Monitor uses **115200 baud** and **Newline**.
 
 ## Repository layout
 
-- [RF controller](firmware/legacy/RF_CONTROLLER/RF_CONTROLLER.ino) — original Wavora V2 sketch, including the LED strip temperature-cycle patch.
-- [Frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) — original RSSI scanning sketch.
-- [Pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) — original manual pulse capture sketch.
-- [RF reference](docs/rf-reference.md) — hardware, wiring, verified settings, and device limitations.
-- [Architecture](docs/architecture.md), [design system](docs/design-system.md), and [handoff](docs/handoff.md) — roadmap, proposed UI, and milestone evidence.
-- [Project instructions](AGENTS.md), [UI skill](.cursor/skills/wavora-ui/SKILL.md), and [starter kit notes](START-HERE.md).
+- [`firmware/Wavora/`](firmware/Wavora/) — modular controller.
+- [`firmware/legacy/`](firmware/legacy/) — preserved original Arduino controller.
+- [`firmware/tests/`](firmware/tests/) — [host parity test](firmware/tests/verify_legacy_parity.py) using Python 3 and a C++11 compiler; see the [handoff](docs/handoff.md) for the recorded invocation and results.
+- [`tools/`](tools/) — original [RSSI frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [manual OOK pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
+- [`docs/`](docs/) — RF reference, architecture, UI design, and milestone evidence. Contributor guidance lives in [AGENTS.md](AGENTS.md) and the [Wavora UI skill](.cursor/skills/wavora-ui/SKILL.md).
 
-## Arduino prerequisites
+## Planned: standalone ESP32 web interface
 
-The [RF reference](docs/rf-reference.md) records Arduino IDE 2.3.11, Espressif Arduino ESP32 board package 4.0.0, RadioLib 8.0.0, and the **DOIT ESP32 DEVKIT V1** board selection. Open the desired `.ino` directly in Arduino IDE; its immediate parent folder matches the filename stem. The documented serial rate is 115200 baud. See the RF reference for wiring and hardware precautions.
+The approved [architecture](docs/architecture.md) calls for the ESP32 to serve a static React/Vite frontend and a same-origin embedded C++ REST API. LittleFS is proposed for web assets, NVS for settings, and `wavora.local` for local access with an IP fallback. No laptop or external server will be needed at runtime. The frontend, networking, and API are not implemented yet.
 
-Milestone 1 did not build, upload, or run the sketches on hardware. No repository license has been selected.
+No repository license has been selected.

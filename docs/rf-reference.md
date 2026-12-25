@@ -85,5 +85,7 @@ Preserve the actual saved sketches before making edits. The referenced historica
 - Serial Monitor previously froze with malformed output; power cycling, a bare ESP32 test and reassembly recovered it. Root cause unknown. Do not claim resolved.
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 
-## Next
-Preserve working sketches, create modular firmware with parity tests, add a local-only API and device registry, then implement UI with mock/real transports. Do not replace the running firmware until the owner chooses to flash and verifies it.
+## Development status
+The original controller and diagnostic sketches are preserved. The [modular controller](../firmware/Wavora/Wavora.ino) passed the owner’s Arduino IDE Verify and [host parity checks](handoff.md#verification). These checks do not establish on-air timing or lamp response; physical verification of the modular firmware remains pending.
+
+The [standalone ESP32 web interface and local API](architecture.md) are planned, not implemented. Do not replace the running firmware until the owner chooses to flash and can verify it on hardware.
