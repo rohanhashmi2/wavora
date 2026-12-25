@@ -2,25 +2,46 @@
 
 #include <Arduino.h>
 
-#include "RfTransmitter.h"
-
 namespace wavora {
 namespace {
 
 constexpr unsigned long kInterDeviceDelayMs = 50;
 
+CommandResult rejected(const Device& device, Action action, PrepareStatus status) {
+  const CommandStatus reason = status == PrepareStatus::CycleUnknown
+    ? CommandStatus::CycleUnknown : CommandStatus::UnsupportedCommand;
+  return {reason, &device, action, 0, {}};
+}
+
 }  // namespace
 
 CommandResult CommandService::execute(DeviceId id, Action action) {
+  if (!isValidAction(action)) {
+    return {CommandStatus::InvalidAction, nullptr, action, 0, {}};
+  }
   for (const Device& device : kDevices) {
     if (device.id == id) {
       return executeDevice(device, action);
     }
   }
-  return {CommandStatus::UnknownDevice, nullptr, action, 0, 0};
+  return {CommandStatus::UnknownDevice, nullptr, action, 0, {}};
 }
 
 void CommandService::executeAll(Action action, CommandReporter& report) {
+  if (!isValidAction(action)) {
+    report({CommandStatus::InvalidAction, nullptr, action, 0, {}});
+    return;
+  }
+  // Reject an unsupported group (including an unknown strip cycle) before any
+  // partial send. A radio failure during execution can still interrupt it.
+  for (const Device& device : kDevices) {
+    const PrepareStatus status = resolver_.prepare(device, action).status;
+    if (status != PrepareStatus::Ready) {
+      report(rejected(device, action, status));
+      return;
+    }
+  }
+
   for (const Device& device : kDevices) {
     const CommandResult result = executeDevice(device, action);
     report(result);
@@ -32,14 +53,20 @@ void CommandService::executeAll(Action action, CommandReporter& report) {
 }
 
 CommandResult CommandService::executeDevice(const Device& device, Action action) {
-  const uint32_t word = resolver_.resolve(device, action);
-  if (word == 0) {
-    return {CommandStatus::UnsupportedCommand, &device, action, 0, 0};
+  const PreparedCommand command = resolver_.prepare(device, action);
+  if (command.status != PrepareStatus::Ready) {
+    return rejected(device, action, command.status);
   }
 
-  const RadioResult radio = rf::transmit(device, word);
-  return {radio.ok() ? CommandStatus::Sent : CommandStatus::RadioError,
-          &device, action, word, radio.code};
+  const RadioResult radio = rf::transmit(device, command.word);
+  if (radio.outcome == RadioOutcome::Sent) {
+    resolver_.commit(command.cycleChange);
+    return {CommandStatus::Sent, &device, action, command.word, radio};
+  }
+  if (radio.outcome == RadioOutcome::Uncertain) {
+    resolver_.invalidate(command.cycleChange);
+  }
+  return {CommandStatus::RadioError, &device, action, command.word, radio};
 }
 
 }  // namespace wavora

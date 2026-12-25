@@ -7,9 +7,21 @@ using namespace wavora;
 
 static CommandService commands;
 
-void haltOnRadioError(int code) {
-  Serial.printf("Radio error: %d\n", code);
-  while (true) delay(1000);
+void reportRadioError(const wavora::RadioResult& result) {
+  if (result.code != 0) {
+    Serial.printf("Radio error: %d\n", result.code);
+  }
+  if (result.outcome == RadioOutcome::FailedBeforeEmission) {
+    Serial.println("Command waveform not emitted.");
+  } else if (result.outcome == RadioOutcome::Uncertain) {
+    Serial.println("Transmission outcome uncertain; lamp state unknown.");
+  }
+  if (result.cleanupCode != 0) {
+    Serial.printf("Radio cleanup error: %d\n", result.cleanupCode);
+  }
+  if (!result.available) {
+    Serial.println("Radio unavailable; power-cycle controller and radio.");
+  }
 }
 
 void reportCommand(const wavora::CommandResult& result) {
@@ -23,11 +35,17 @@ void reportCommand(const wavora::CommandResult& result) {
     case CommandStatus::UnknownDevice:
       Serial.println("Unknown device.");
       return;
+    case CommandStatus::InvalidAction:
+      Serial.println("Unknown action.");
+      return;
     case CommandStatus::UnsupportedCommand:
       Serial.println("Unsupported command.");
       return;
+    case CommandStatus::CycleUnknown:
+      Serial.println("LED strip cycle unknown; use tw, tc, or tn to reset it.");
+      return;
     case CommandStatus::RadioError:
-      haltOnRadioError(result.radioError);
+      reportRadioError(result.radio);
       return;
   }
 }
@@ -63,7 +81,7 @@ void setup() {
   delay(1500);
 
   const RadioResult radio = rf::begin();
-  if (!radio.ok()) haltOnRadioError(radio.code);
+  if (radio.outcome != RadioOutcome::Ready) reportRadioError(radio);
 
   printMenu();
 }
@@ -101,7 +119,7 @@ void loop() {
 
     const Device* light = findDeviceBySerialKey(device);
     const CommandResult result = light == nullptr
-      ? CommandResult{CommandStatus::UnknownDevice, nullptr, action, 0, 0}
+      ? CommandResult{CommandStatus::UnknownDevice, nullptr, action, 0, {}}
       : commands.execute(light->id, action);
     reportCommand(result);
     if (result.status == CommandStatus::UnknownDevice) return;

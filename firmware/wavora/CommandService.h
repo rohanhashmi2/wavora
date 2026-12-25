@@ -1,11 +1,12 @@
 #pragma once
 
 #include "CommandResolver.h"
+#include "RfTransmitter.h"
 
 namespace wavora {
 
 enum class CommandStatus : uint8_t {
-  Sent, UnknownDevice, UnsupportedCommand, RadioError
+  Sent, UnknownDevice, InvalidAction, UnsupportedCommand, CycleUnknown, RadioError
 };
 
 struct CommandResult {
@@ -13,7 +14,7 @@ struct CommandResult {
   const Device* device;
   Action action;
   uint32_t word;
-  int radioError;
+  RadioResult radio;  // Meaningful for Sent and RadioError.
 };
 
 using CommandReporter = void(const CommandResult& result);

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Inject deterministic RadioLib failures into the real Arduino sketch on a host."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from verify_legacy_parity import ARDUINO, SPI
+
+
+ARDUINO_WITH_GPIO_OBSERVER = """
+#pragma once
+#define pinMode tracePinMode
+#define digitalWrite traceDigitalWrite
+#include "parity_arduino.h"
+#undef pinMode
+#undef digitalWrite
+void observeMode(int pin, int mode);
+void observeWrite(int pin, int level);
+inline void pinMode(int pin, int mode) {
+  observeMode(pin, mode);
+  tracePinMode(pin, mode);
+}
+inline void digitalWrite(int pin, int level) {
+  observeWrite(pin, level);
+  traceDigitalWrite(pin, level);
+}
+"""
+
+RADIOLIB = """
+#pragma once
+#include "Arduino.h"
+constexpr int RADIOLIB_NC = -1, RADIOLIB_ERR_NONE = 0;
+enum class RadioCall { Begin, Ook, Power, Standby, Frequency, DirectTx };
+int radioCall(RadioCall call);
+struct Module { Module(int, int, int, int) {} };
+struct ConfigFSK_t { uint32_t frequency; };
+struct CC1101 {
+  CC1101(Module* module) { delete module; }
+  int begin(const ConfigFSK_t&) { return radioCall(RadioCall::Begin); }
+  int setOOK(bool) { return radioCall(RadioCall::Ook); }
+  int setOutputPower(int) { return radioCall(RadioCall::Power); }
+  int standby() { return radioCall(RadioCall::Standby); }
+  int setFrequency(uint32_t) { return radioCall(RadioCall::Frequency); }
+  int transmitDirectAsync() { return radioCall(RadioCall::DirectTx); }
+};
+"""
+
+CASES = {
+    "init-begin": ("Radio error: -10", "Radio unavailable", "Unknown action."),
+    "init-ook": ("Radio error: -11", "Radio unavailable", "Unknown action."),
+    "init-power": ("Radio error: -12", "Radio cleanup error: -90", "Radio unavailable"),
+    "init-standby": ("Radio error: -13", "Radio unavailable", "Unknown action."),
+    "pre-standby": (),
+    "pre-frequency": (),
+    "pre-direct": (),
+    "uncertain-cycle": (),
+    "uncertain-ordinary": (),
+    "pre-cleanup-fault": (),
+    "final-cleanup-fault": (),
+    "group": (),
+    "group-uncertain": (),
+    "lifecycle": (),
+    "validation": (),
+    "serial": (
+        "Radio error: -30",
+        "Transmission outcome uncertain; lamp state unknown.",
+        "LED strip cycle unknown; use tw, tc, or tn to reset it.",
+        "===== WAVORA V2 =====",
+        "LED Strip -> Warmer | 0xBE5C04",
+        "LED Strip -> Cycle | 0xBE5C07",
+        "Radio error: -22",
+        "Command waveform not emitted.",
+        "Corner Right -> ON | 0x98CA41",
+    ),
+}
+
+
+def main():
+    tests = Path(__file__).resolve().parent
+    sketch = tests.parent / "wavora"
+    with tempfile.TemporaryDirectory(prefix="wavora-radio-failures-") as directory:
+        work = Path(directory)
+        for name, source in (
+            ("parity_arduino.h", ARDUINO),
+            ("Arduino.h", ARDUINO_WITH_GPIO_OBSERVER),
+            ("SPI.h", SPI),
+            ("RadioLib.h", RADIOLIB),
+        ):
+            (work / name).write_text(source, encoding="utf-8")
+
+        executable = work / "radio-failures"
+        subprocess.run(
+            [
+                os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                "-I", work, "-I", sketch, "-x", "c++", sketch / "wavora.ino",
+                *sorted(sketch.glob("*.cpp")), tests / "radio_failure_cases.cpp",
+                "-o", executable,
+            ],
+            check=True,
+        )
+        for scenario, messages in CASES.items():
+            run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
+            if run.returncode:
+                raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
+            if scenario == "lifecycle" and sum(
+                line.startswith("spi ") for line in run.stdout.splitlines()
+            ) != 1:
+                raise SystemExit(f"{scenario}: expected exactly one SPI initialization\n{run.stdout}")
+            cursor = 0
+            for message in messages:
+                cursor = run.stdout.find(message, cursor)
+                if cursor < 0:
+                    raise SystemExit(f"{scenario}: missing or out-of-order {message!r}\n{run.stdout}")
+                cursor += len(message)
+            print(f"PASS {scenario}")
+        print(f"Radio failure checks passed: {len(CASES)} scenarios")
+
+
+if __name__ == "__main__":
+    main()

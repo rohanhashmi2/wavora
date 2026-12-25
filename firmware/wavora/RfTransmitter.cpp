@@ -21,37 +21,76 @@ constexpr int kOutputPowerDbm = 0;
 
 CC1101 radio = new Module(kChipSelect, kGdo0, RADIOLIB_NC, kGdo2);
 
-}  // namespace
+enum class Health : uint8_t { NotStarted, Ready, Faulted };
+Health health = Health::NotStarted;
+RadioResult fault{RadioOutcome::Unavailable, RADIOLIB_ERR_NONE, RADIOLIB_ERR_NONE, false};
 
-bool RadioResult::ok() const {
-  return code == RADIOLIB_ERR_NONE;
+RadioResult latchFault(int code, int cleanupCode) {
+  health = Health::Faulted;
+  fault = {RadioOutcome::Unavailable, code, cleanupCode, false};
+  return fault;
 }
+
+RadioResult txFailure(RadioOutcome outcome, int code) {
+  // The MCU has either never driven GDO0 for this command or already held it
+  // LOW after the pulse loop. Try standby once; never resume or replay TX.
+  const int cleanup = radio.standby();
+  if (cleanup != RADIOLIB_ERR_NONE) {
+    latchFault(code, cleanup);
+    // If already driven LOW, keep it LOW until the owner power-cycles.
+    return {outcome, code, cleanup, false};
+  }
+  if (outcome == RadioOutcome::Uncertain) {
+    pinMode(kGdo0, INPUT);
+  }
+  return {outcome, code, cleanup, true};
+}
+
+}  // namespace
 
 namespace rf {
 
 RadioResult begin() {
+  if (health == Health::Faulted) return fault;
+  if (health == Health::Ready) {
+    return {RadioOutcome::Ready, RADIOLIB_ERR_NONE, RADIOLIB_ERR_NONE, true};
+  }
+
   SPI.begin(kSck, kMiso, kMosi, kChipSelect);
 
   ConfigFSK_t config;
   config.frequency = kInitialFrequencyHz;
 
-  RadioResult result{radio.begin(config)};
-  if (!result.ok()) return result;
-  result = {radio.setOOK(true)};
-  if (!result.ok()) return result;
-  result = {radio.setOutputPower(kOutputPowerDbm)};
-  if (!result.ok()) return result;
-  return {radio.standby()};
+  int code = radio.begin(config);
+  if (code != RADIOLIB_ERR_NONE) {
+    // Don't issue further RadioLib calls on an incompletely initialized radio.
+    pinMode(kGdo0, INPUT);
+    return latchFault(code, RADIOLIB_ERR_NONE);
+  }
+
+  code = radio.setOOK(true);
+  if (code == RADIOLIB_ERR_NONE) code = radio.setOutputPower(kOutputPowerDbm);
+  if (code == RADIOLIB_ERR_NONE) code = radio.standby();
+  if (code != RADIOLIB_ERR_NONE) {
+    const int cleanup = radio.standby();
+    pinMode(kGdo0, INPUT);
+    return latchFault(code, cleanup);
+  }
+
+  health = Health::Ready;
+  return {RadioOutcome::Ready, code, RADIOLIB_ERR_NONE, true};
 }
 
 RadioResult transmit(const Device& device, uint32_t word) {
+  if (health != Health::Ready) return fault;
+
   const bool ledProtocol = device.protocol == RfProtocol::StripOok;
-  RadioResult result{radio.standby()};
-  if (!result.ok()) return result;
-  result = {radio.setFrequency(device.frequencyHz)};
-  if (!result.ok()) return result;
-  result = {radio.transmitDirectAsync()};
-  if (!result.ok()) return result;
+  int code = radio.standby();
+  if (code != RADIOLIB_ERR_NONE) return txFailure(RadioOutcome::FailedBeforeEmission, code);
+  code = radio.setFrequency(device.frequencyHz);
+  if (code != RADIOLIB_ERR_NONE) return txFailure(RadioOutcome::FailedBeforeEmission, code);
+  code = radio.transmitDirectAsync();
+  if (code != RADIOLIB_ERR_NONE) return txFailure(RadioOutcome::FailedBeforeEmission, code);
 
   pinMode(kGdo0, OUTPUT);
   digitalWrite(kGdo0, LOW);
@@ -90,12 +129,10 @@ RadioResult transmit(const Device& device, uint32_t word) {
   }
 
   digitalWrite(kGdo0, LOW);
-  result = {radio.standby()};
-  // Match the legacy fail-stop sequence. Recovery and cleanup belong together
-  // in a later change rather than silently continuing after a radio error.
-  if (!result.ok()) return result;
+  code = radio.standby();
+  if (code != RADIOLIB_ERR_NONE) return txFailure(RadioOutcome::Uncertain, code);
   pinMode(kGdo0, INPUT);
-  return result;
+  return {RadioOutcome::Sent, code, RADIOLIB_ERR_NONE, true};
 }
 
 }  // namespace rf

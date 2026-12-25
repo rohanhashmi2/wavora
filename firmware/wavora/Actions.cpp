@@ -28,7 +28,7 @@ bool parseAction(char key, Action& action) {
 }
 
 const char* actionName(Action action) {
-  return kActions[static_cast<size_t>(action)].name;
+  return isValidAction(action) ? kActions[static_cast<size_t>(action)].name : "Unknown action";
 }
 
 }  // namespace wavora

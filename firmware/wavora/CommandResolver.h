@@ -4,10 +4,21 @@
 
 namespace wavora {
 
+enum class PrepareStatus : uint8_t { Ready, Unsupported, CycleUnknown };
+enum class CycleChange : uint8_t { None, Advance, Reset };
+
+struct PreparedCommand {
+  PrepareStatus status;
+  uint32_t word;
+  CycleChange cycleChange;
+};
+
 class CommandResolver {
  public:
-  // Returns zero for an unsupported action.
-  uint32_t resolve(const Device& device, Action action);
+  PreparedCommand prepare(const Device& device, Action action) const;
+  // Apply the just-prepared change only after a confirmed transmitter outcome.
+  void commit(CycleChange change);
+  void invalidate(CycleChange change);
 
  private:
   uint8_t nextStripPreset_ = 0;
