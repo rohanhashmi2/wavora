@@ -86,6 +86,6 @@ Preserve the actual saved sketches before making edits. The referenced historica
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 
 ## Development status
-The original controller and diagnostic sketches are preserved. The [modular controller](../firmware/Wavora/Wavora.ino) passed the owner’s Arduino IDE Verify and [host parity checks](handoff.md#verification). These checks do not establish on-air timing or lamp response; physical verification of the modular firmware remains pending.
+The original controller and diagnostic sketches are preserved. The owner reported a successful Arduino IDE Verify of the modular controller before the lowercase rename. The [current sketch](../firmware/wavora/wavora.ino) passed the [host parity rerun](handoff.md#2c1-closeout-and-rename). These checks do not establish on-air timing or lamp response; physical verification of the modular firmware remains pending.
 
 The [standalone ESP32 web interface and local API](architecture.md) are planned, not implemented. Do not replace the running firmware until the owner chooses to flash and can verify it on hardware.

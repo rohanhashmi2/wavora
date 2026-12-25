@@ -6,18 +6,18 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 
 ## Current firmware
 
-The [modular Arduino sketch](firmware/Wavora/Wavora.ino) controls supported lamps and an LED strip through the Serial Monitor. It preserves the legacy RF commands and Serial behavior while separating the device registry, action definitions, protocol constants, and strip temperature-cycle state. Lamp state is not confirmed by the radio.
+The [modular Arduino sketch](firmware/wavora/wavora.ino) controls supported lamps and an LED strip through the Serial Monitor. It preserves the legacy RF commands and Serial behavior while separating the device registry, action definitions, protocol constants, and strip temperature-cycle state. Lamp state is not confirmed by the radio.
 
 The modular sketch compiled in Arduino IDE, and host regression tests matched the legacy command and GPIO call traces. **Physical verification of the modular firmware remains pending.**
 
 ## Hardware and Arduino setup
 
 - Hardware: ESP32-WROOM-32 development board, CC1101 433 MHz module with an antenna, jumper wires, and a USB data cable. See the [RF reference](docs/rf-reference.md) for wiring and precautions, including the CC1101's 3.3 V supply.
-- Documented toolchain: Arduino IDE 2.3.11, Espressif Arduino ESP32 board package 4.0.0, and RadioLib 8.0.0. Select **DOIT ESP32 DEVKIT V1** and open `firmware/Wavora/Wavora.ino`. Use **Verify** to compile without uploading. The Serial Monitor uses **115200 baud** and **Newline**.
+- Documented toolchain: Arduino IDE 2.3.11, Espressif Arduino ESP32 board package 4.0.0, and RadioLib 8.0.0. Select **DOIT ESP32 DEVKIT V1** and open `firmware/wavora/wavora.ino`. Use **Verify** to compile without uploading. The Serial Monitor uses **115200 baud** and **Newline**.
 
 ## Repository layout
 
-- [`firmware/Wavora/`](firmware/Wavora/) — modular controller.
+- [`firmware/wavora/`](firmware/wavora/) — modular controller.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original Arduino controller.
 - [`firmware/tests/`](firmware/tests/) — [host parity test](firmware/tests/verify_legacy_parity.py) using Python 3 and a C++11 compiler; see the [handoff](docs/handoff.md) for the recorded invocation and results.
 - [`tools/`](tools/) — original [RSSI frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [manual OOK pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.

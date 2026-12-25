@@ -21,7 +21,7 @@ wavora/
     handoff.md
   firmware/
     legacy/            # actual verified controller snapshot
-    Wavora/            # modular Arduino firmware
+    wavora/            # modular Arduino firmware
     tests/             # host-side firmware checks
   tools/
     frequency-scanner/ # actual working .ino + matching parent directory

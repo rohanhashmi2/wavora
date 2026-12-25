@@ -15,6 +15,13 @@ Wavora is a local-first, ESP32/CC1101 RF home lighting controller. Read docs/rf-
 - Never execute `git add`, `commit`, `push`, `pull`, `fetch`, `merge`, `rebase`, `reset`, `stash`, `checkout`, or `switch`. Never create or delete branches or tags, modify remotes, change Git configuration, or otherwise write Git state.
 - Do not request elevated permissions or use another tool to bypass this restriction. When a Git write operation is needed, provide the recommended commands for the owner to run manually.
 
+## Naming conventions
+- Directories and documentation filenames: kebab-case.
+- Arduino sketches: lowercase; the primary `.ino` basename must match its parent folder exactly (for example, `firmware/wavora/wavora.ino`).
+- C++ module filenames and classes: PascalCase. Functions: camelCase. Constants: kPascalCase.
+- Python filenames: snake_case.
+- Existing archived sketches and their matching folders are exempt; preserve their original names.
+
 ## UI
 - Use shared tokens and components; no one-off color/spacing values or redesign without approval. Dark warm amber, accessible contrast and keyboard navigation, responsive layout. Label and disable unavailable actions, present stale/unknown/estimated state honestly.
 - For UI work, use docs/design-system.md and .cursor/skills/wavora-ui/SKILL.md. Mock data must be explicitly identified, and mock controls must actually change mock state.

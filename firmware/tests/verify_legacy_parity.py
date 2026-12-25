@@ -135,7 +135,7 @@ int main() {
 def main():
     firmware = Path(__file__).resolve().parents[1]
     legacy = firmware / "legacy/RF_CONTROLLER/RF_CONTROLLER.ino"
-    modular = firmware / "Wavora/Wavora.ino"
+    modular = firmware / "wavora/wavora.ino"
     with tempfile.TemporaryDirectory(prefix="wavora-2b-parity-") as directory:
         work = Path(directory)
         for name, source in (
