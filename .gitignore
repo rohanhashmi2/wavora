@@ -1,0 +1,42 @@
+# OS and editor artifacts
+.DS_Store
+*.swp
+*~
+/.cursor/mcp.json
+
+# Local configuration and secret material
+.env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+secrets/
+secrets.h
+arduino_secrets.h
+secrets.local.*
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Arduino / ESP32 build outputs and local tool caches
+.arduinoIDE/
+.arduino15/
+.pio/
+build/
+*.bin
+*.elf
+*.hex
+*.eep
+*.map
+
+# JavaScript dependencies and generated output
+node_modules/
+.next/
+out/
+dist/
+coverage/
+.cache/
+.turbo/
+*.tsbuildinfo
+*.log

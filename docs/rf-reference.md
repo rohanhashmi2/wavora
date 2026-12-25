@@ -1,0 +1,89 @@
+# Wavora — RF engineering reference
+
+Atmosphere, engineered.
+
+Updated December 25, 2026. Supersedes the December 16 LUMI reference; retain the original as a historical snapshot. RF operation and calibration verified by the hardware owner; the web application and synchronization engine are not yet implemented.
+
+## Hardware and tooling
+- AITRIP ESP32-WROOM-32, 30-pin USB-C development board; selected board DOIT ESP32 DEVKIT V1.
+- AOICRIE CC1101 433 MHz module with SMA antenna, female-to-female jumpers, USB-C data cable. Prototype shopping subtotal $31.09 before tax.
+- Arduino IDE 2.3.11, RadioLib 8.0.0, Espressif Arduino board package 4.0.0, serial 115200 baud. Preserve this verified toolchain until an alternative builds and is hardware-tested.
+- Never open or modify lamps; disconnect USB before rewiring, power CC1101 only at 3.3 V, attach antenna before transmitting.
+
+| Wire | ESP32 | CC1101 |
+|---|---|---|
+| Black | GND | 1 GND |
+| Red | 3V3 | 2 VCC |
+| Yellow | GPIO4 | 3 GDO0 |
+| Orange | GPIO5 | 4 CSN |
+| Blue | GPIO18 | 5 SCK |
+| Green | GPIO23 | 6 MOSI |
+| Purple | GPIO19 | 7 MISO |
+| Gray | GPIO27 | 8 GDO2 |
+
+## Device registry
+
+Stable IDs are proposed for the application; display names can change. Frequencies are experimentally selected working values, not calibrated carrier measurements.
+
+| Stable ID | Initial display name | Address | Frequency (Hz) | Brightness levels | CCT levels | Protocol |
+|---|---|---|---:|---:|---:|---|
+| corner-right | Corner Lamp Right | 0x98CA | 433925000 | 7 | 7 | floor-ook |
+| corner-left | Corner Lamp Left | 0x9E0C | 433925000 | 7 | 7 | floor-ook |
+| spiral | Spiral Lamp | 0x08C5 | 433925000 | 7 | 7 | floor-ook |
+| led-strip | LED Strip | 0xBE5C | 434025000 | 11 | 11 | strip-ook |
+
+All commands 24 bits, MSB first. Working convention: short/long HIGH duration encodes 0/1, respectively. The address is the first 16 bits, action the last 8, for the commands observed. Manufacturer protocol names and any wider packet structure are unknown.
+
+| Action | Corner Right | Corner Left | Spiral | LED Strip |
+|---|---|---|---|---|
+| On | 0x98CA41 | 0x9E0C41 | 0x08C541 | 0xBE5C01 |
+| Off | 0x98CA1A | 0x9E0C1A | 0x08C51A | 0xBE5C02 |
+| Brighter | 0x98CA2F | 0x9E0C2F | 0x08C52F | 0xBE5C0D |
+| Dimmer | 0x98CA3C | 0x9E0C3C | 0x08C53C | 0xBE5C0F |
+| Warmer | 0x98CA82 | 0x9E0C82 | 0x08C582 | 0xBE5C04 |
+| Cooler | 0x98CA77 | 0x9E0C77 | 0x08C577 | 0xBE5C05 |
+| Cycle CCT | 0x98CA5E | 0x9E0C5E | 0x08C55E | Software cycle |
+| Night | 0x98CA65 | 0x9E0C65 | 0x08C565 | 0xBE5C12 |
+| 2700 K | — | — | — | 0xBE5C07 |
+| 4000 K | — | — | — | 0xBE5C09 |
+| 6500 K | — | — | — | 0xBE5C0C |
+
+34 distinct device-specific RF commands: 8 each for three floor lamps; 10 for the strip. User reported all working, including global controls and software temperature cycling. The strip's cycle is not in sync with the floor lamps when starting states differ.
+
+## Transmission timings (microseconds)
+
+| Parameter | Corner Right | Corner Left | Spiral | LED Strip |
+|---|---:|---:|---:|---:|
+| HIGH 0 | 700 | 700 | 700 | 400 |
+| HIGH 1 | 1800 | 1800 | 1800 | 1200 |
+| LOW 0 | 400 | 400 | 400 | 1200 |
+| LOW 1 | 400 | 400 | 400 | 400 |
+| Frame gap LOW | 8420 | 8400 | 8080 | 12200 |
+| Extra sync HIGH | None | None | None | 400 |
+| Repetitions | 5 | 5 | 5 | 5 |
+
+OOK via CC1101 asynchronous direct TX; nominal output power setting 0 dBm. Floor lamp: replace final bit LOW with frame gap. Strip: send all 24 complete bits, then 400 us HIGH followed by gap LOW. Keep tested timing and repetition behavior intact while refactoring. Five repeats verified to yield a single adjustment step. No continuous transmissions. One radio operation at a time.
+
+## Calibration and state limitations
+
+- Floor lamps: six visible changes between min and max, both brightness and CCT; seven total levels. Strip: ten visible changes for each; eleven total levels. Counts verified on original remotes and Wavora.
+- Corner manual specifies three cycle presets 3000/4500/6000 K and night preset 3000 K at 30% brightness. Do not extrapolate exact Kelvin or output at every step or assume spiral's absolute values are identical.
+- Strip night mode blocks ordinary brightness adjustment until a temperature adjustment exits it (observed). Model this explicitly; do not silently change brightness or color. Restore a chosen normal CCT before adjusting brightness when necessary.
+- Strip software cycle in V2: 2700 -> 4000 -> 6500 K, next index resets to zero on manual warmer/cooler or night. Independent floor lamp native cycle can diverge. Replace independent global cycling with a coordinated target and tested per-device mapping.
+- Lamps are open-loop. A successful transmission is not an acknowledgment. State is estimated or unknown; remote use, missed packets and restarts may cause divergence. Do not infer actual power from saved desired state.
+- Proposed normalized mapping: target index = round(p * (levels - 1)), p in [0,1]. Zero means minimum while powered on, not off. Brightness percentage is relative capability, not measured lumens. Temperature index is relative, not calibrated Kelvin.
+- Resync: user-approved operation; use repeated endpoint commands (test clamping), then a bounded sequence of steps; avoid altering unaffected power or CCT/brightness unless explicitly requested. Verify endpoint behavior on physical hardware before marking calibrated.
+- Temperature and brightness controls should not implicitly power on an off device; decide whether to defer or disable in the UI. Never claim state feedback we do not have.
+
+## Diagnostic tools and original firmware
+
+Preserve the actual saved sketches before making edits. The referenced historical filenames may have LUMI or WAVORA prefixes; import the user's real files and do not fabricate them.
+
+- Frequency scanner: 433.5–434.5 MHz, 25 kHz step, 58 kHz RX bandwidth, 10 ms settle, 100 ms sampling each, sequential RSSI peak. Not a calibrated spectrum analyzer.
+- Manual pulse capture: OOK async RX, 135 kHz bandwidth, GPIO4 polling (no continuous interrupts), 'c' trigger, RSSI threshold -65 dBm, 10 s timeout, 100 ms window, max 600 pulses; use the frequency in the registry. Print H/L durations.
+- V2 controller serial inputs: device r/l/s/t/a (right/left/spiral/strip/all); actions 1/0/+/-/w/c/t/n (on/off/brighter/dimmer/warmer/cooler/cycle/night); m prints menu. 'tt' cycles strip; 'at' cycles all but does not synchronize starting states. Serial newline at 115200.
+- Serial Monitor previously froze with malformed output; power cycling, a bare ESP32 test and reassembly recovered it. Root cause unknown. Do not claim resolved.
+- Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
+
+## Next
+Preserve working sketches, create modular firmware with parity tests, add a local-only API and device registry, then implement UI with mock/real transports. Do not replace the running firmware until the owner chooses to flash and verifies it.
