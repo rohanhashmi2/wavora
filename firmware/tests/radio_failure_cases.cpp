@@ -280,6 +280,102 @@ void serialRecovery() {
   serial("r1");
 }
 
+void serialLines() {
+  expect({});
+  serial("");
+  serial(" \t\r");
+  serial("r");
+  serial("r11");
+  serial("rz");
+  serial("x1");
+  Serial.input = std::string("r1\0\n", 4) + "r\xFF\nr\t1\n";
+  loop();
+  assert(Serial.input == "r\xFF\nr\t1\n");
+  loop();
+  assert(Serial.input == "r\t1\n");
+  loop();
+  assert(Serial.input.empty() && highs == 0);
+
+  Serial.input = "\t M \r\n R+\t\n a0\r\n";
+  loop();
+  assert(Serial.input == " R+\t\n a0\r\n" && highs == 0);
+  expectSend();
+  loop();
+  assert(Serial.input == " a0\r\n" && highs == 120);
+  expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0},
+          {Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0},
+          {Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0},
+          {Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0}});
+  loop();
+  assert(Serial.input.empty() && highs == 605);
+}
+
+void serialFragments() {
+  expect({});
+  Serial.input = "  L";
+  loop();
+  assert(Serial.input.empty());
+  Serial.input = "1\r";
+  loop();
+  assert(Serial.input.empty());
+  // Idle for more than the old default Stream timeout, with no LF yet.
+  for (int i = 0; i < 110; ++i) loop();
+  assert(highs == 0);
+  Serial.input = "\nr";
+  expectSend();
+  loop();
+  assert(Serial.input == "r" && highs == 120);
+  expect({});
+  loop();
+  assert(Serial.input.empty() && highs == 120);
+  Serial.input = "\n";
+  loop();
+  assert(Serial.input.empty() && highs == 120);
+}
+
+void serialOverflow() {
+  expect({});
+  // 32 pre-LF bytes is legal; here the CR takes the final slot.
+  Serial.input = std::string(29, ' ') + "r1\r\n";
+  loop();
+  assert(Serial.input.size() == 17);
+  loop();
+  assert(Serial.input == "\n" && highs == 0);
+  expectSend();
+  loop();
+  assert(Serial.input.empty() && highs == 120);
+
+  // Exactly one byte too long, with a suffix that looks like a valid command.
+  expect({});
+  Serial.input = std::string(31, ' ') + "r1";
+  loop();
+  assert(Serial.input.size() == 17 && highs == 120);
+  loop();
+  assert(Serial.input == "1" && highs == 120);
+  loop();
+  assert(Serial.input.empty() && highs == 120);
+  std::puts("overflow pending LF");
+  Serial.input = "\nl1\n";
+  loop();
+  assert(Serial.input == "l1\n" && highs == 120);
+  expectSend();
+  loop();
+  assert(Serial.input.empty() && highs == 240);
+}
+
+void serialFaulted() {
+  expect({{Call::Begin, -10}});
+  setup();
+  expect({});
+  Serial.input = " r1\r\n M \n t1\n";
+  loop();
+  assert(Serial.input == " M \n t1\n");
+  loop();
+  assert(Serial.input == " t1\n");
+  loop();
+  assert(Serial.input.empty() && highs == 0);
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -307,6 +403,8 @@ int main(int argc, char** argv) {
     initFailure(scenario);
   } else if (scenario == "lifecycle") {
     radioLifecycle();
+  } else if (scenario == "serial-faulted") {
+    serialFaulted();
   } else {
     start();
     if (scenario == "pre-cleanup-fault" || scenario == "final-cleanup-fault") {
@@ -321,6 +419,12 @@ int main(int argc, char** argv) {
       groupFailure(scenario == "group-uncertain");
     } else if (scenario == "validation") {
       validation();
+    } else if (scenario == "serial-lines") {
+      serialLines();
+    } else if (scenario == "serial-fragments") {
+      serialFragments();
+    } else if (scenario == "serial-overflow") {
+      serialOverflow();
     } else {
       assert(scenario == "serial");
       serialRecovery();

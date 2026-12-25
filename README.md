@@ -1,30 +1,53 @@
-# Wavora
+# Wavora — Atmosphere, engineered.
 
-*Atmosphere, engineered.*
+Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three supported floor lamps and an LED strip, individually or as a group, over USB Serial. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
 
-Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio.
+**The modular firmware has passed Arduino IDE Verify and host regression tests. Physical verification of the modular firmware is still outstanding.**
 
-## Current firmware
+## Hardware and software
 
-The [modular Arduino sketch](firmware/wavora/wavora.ino) controls supported lamps and an LED strip through the Serial Monitor. It preserves the legacy RF commands and Serial behavior while separating the device registry, action definitions, protocol constants, and strip temperature-cycle state. Lamp state is not confirmed by the radio.
+- **Hardware to operate it:** ESP32-WROOM-32 development board, CC1101 433 MHz module with antenna, jumper wires, and a USB data cable. Follow the [wiring reference](docs/rf-reference.md#hardware-and-tooling), including the CC1101's 3.3 V supply. Build and host tests do not require connected hardware.
+- **Arduino tooling:** Arduino IDE **2.3.11** and Espressif's `esp32` board package **4.0.0** were confirmed in the development environment. The firmware also requires **RadioLib**; **8.0.0** is the version specified in the RF reference, but the owner’s latest Verify report did not confirm the installed RadioLib version. Check Boards Manager and Library Manager for your installed versions.
 
-The modular sketch compiled in Arduino IDE, and host regression tests matched the legacy command and GPIO call traces. **Physical verification of the modular firmware remains pending.**
+## Build in Arduino IDE
 
-## Hardware and Arduino setup
+1. Leave the repository files in their existing folders. Open [`firmware/wavora/wavora.ino`](firmware/wavora/wavora.ino) directly and keep its `.h` and `.cpp` modules in that same sketch folder.
+2. Select **Tools → Board → DOIT ESP32 DEVKIT V1** (FQBN `esp32:esp32:esp32doit-devkit-v1`).
+3. Choose **Sketch → Verify/Compile** to build without changing a connected board. **Upload** writes firmware to the board and requires the correct USB port; it is not needed to check the build.
 
-- Hardware: ESP32-WROOM-32 development board, CC1101 433 MHz module with an antenna, jumper wires, and a USB data cable. See the [RF reference](docs/rf-reference.md) for wiring and precautions, including the CC1101's 3.3 V supply.
-- Documented toolchain: Arduino IDE 2.3.11, Espressif Arduino ESP32 board package 4.0.0, and RadioLib 8.0.0. Select **DOIT ESP32 DEVKIT V1** and open `firmware/wavora/wavora.ino`. Use **Verify** to compile without uploading. The Serial Monitor uses **115200 baud** and **Newline**.
+## Use Serial
+
+On a board running Wavora, open Serial Monitor at **115200 baud** and select **Newline** (LF) or **Both NL & CR** (CRLF). Send `m` for the menu, `r1` to turn on the right lamp, `l+` to brighten the left lamp, `tt` to cycle the strip temperature, or `a0` to turn all supported lights off. Commands are case-insensitive; a line is not processed until LF arrives. See the [command and recovery guide](docs/radio-recovery.md#serial-input) and the [RF command reference](docs/rf-reference.md#device-registry).
+
+## Run host tests
+
+Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP32, or CC1101 is needed for these tests. Run from the repository root:
+
+```sh
+python3 firmware/tests/verify_legacy_parity.py
+python3 firmware/tests/verify_radio_failures.py
+```
+
+The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun both commands:
+
+```sh
+export TMPDIR=/tmp
+export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
+```
+
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and Serial responses against the original sketch. Failure injection checks radio cleanup, command state, and Serial framing. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
-- [`firmware/wavora/`](firmware/wavora/) — modular controller.
-- [`firmware/legacy/`](firmware/legacy/) — preserved original Arduino controller.
-- [`firmware/tests/`](firmware/tests/) — [host parity test](firmware/tests/verify_legacy_parity.py) using Python 3 and a C++11 compiler; see the [handoff](docs/handoff.md) for the recorded invocation and results.
-- [`tools/`](tools/) — original [RSSI frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [manual OOK pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
-- [`docs/`](docs/) — RF reference, architecture, UI design, and milestone evidence. Contributor guidance lives in [AGENTS.md](AGENTS.md) and the [Wavora UI skill](.cursor/skills/wavora-ui/SKILL.md).
+- [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve them; `RfTransmitter` drives the CC1101.
+- [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
+- [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
+- [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
+- [`docs/`](docs/) — [RF reference](docs/rf-reference.md), [radio recovery](docs/radio-recovery.md), [architecture](docs/architecture.md), [design system](docs/design-system.md), and [verification history](docs/handoff.md). Contributor guidance is in [AGENTS.md](AGENTS.md).
 
-## Planned: standalone ESP32 web interface
+## Roadmap
 
-The approved [architecture](docs/architecture.md) calls for the ESP32 to serve a static React/Vite frontend and a same-origin embedded C++ REST API. LittleFS is proposed for web assets, NVS for settings, and `wavora.local` for local access with an IP fallback. No laptop or external server will be needed at runtime. The frontend, networking, and API are not implemented yet.
+Physically verify the modular firmware before integrating the standalone web controller. The planned ESP32-hosted app will serve a static React/Vite frontend and a same-origin C++ REST API, with LittleFS proposed for web assets, NVS for settings, and `wavora.local` with IP fallback. Networking, the API, and the web UI are not implemented. The planned runtime requires no laptop or external server.
 
 No repository license has been selected.

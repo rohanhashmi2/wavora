@@ -2,10 +2,13 @@
 
 #include "CommandService.h"
 #include "RfTransmitter.h"
+#include "SerialLineParser.h"
 
 using namespace wavora;
 
 static CommandService commands;
+static SerialLineParser serialParser;
+static constexpr size_t kSerialBytesPerLoop = 16;
 
 void reportRadioError(const wavora::RadioResult& result) {
   if (result.code != 0) {
@@ -86,44 +89,56 @@ void setup() {
   printMenu();
 }
 
-void loop() {
-  if (Serial.available()) {
-
-    String input = Serial.readStringUntil('\n');
-    input.trim();
-    input.toLowerCase();
-
-    if (input == "m") {
+static void handleSerialLine(const SerialLine& line) {
+  switch (line.kind) {
+    case SerialLineKind::Pending:
+      return;
+    case SerialLineKind::Menu:
       printMenu();
       return;
-    }
-
-    if (input.length() != 2) {
+    case SerialLineKind::InvalidLength:
       Serial.println("Enter a two-character command.");
       return;
-    }
-
-    char device = input[0];
-    char command = input[1];
-
-    Action action;
-    if (!parseAction(command, action)) {
-      Serial.println("Unknown action.");
+    case SerialLineKind::InvalidByte:
+      Serial.println("Invalid character in command.");
       return;
-    }
-
-    if (device == 'a') {
-      commands.executeAll(action, reportCommand);
+    case SerialLineKind::TooLong:
+      Serial.println("Command line too long.");
       return;
-    }
-
-    const Device* light = findDeviceBySerialKey(device);
-    const CommandResult result = light == nullptr
-      ? CommandResult{CommandStatus::UnknownDevice, nullptr, action, 0, {}}
-      : commands.execute(light->id, action);
-    reportCommand(result);
-    if (result.status == CommandStatus::UnknownDevice) return;
+    case SerialLineKind::Command:
+      break;
   }
 
+  Action action;
+  if (!parseAction(line.action, action)) {
+    Serial.println("Unknown action.");
+    return;
+  }
+  if (line.device == 'a') {
+    commands.executeAll(action, reportCommand);
+    return;
+  }
+  const Device* light = findDeviceBySerialKey(line.device);
+  if (light == nullptr) {
+    Serial.println("Unknown device.");
+    return;
+  }
+  reportCommand(commands.execute(light->id, action));
   delay(10);
+}
+
+void loop() {
+  for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {
+    if (!Serial.available()) {
+      delay(10);
+      return;
+    }
+    const int byte = Serial.read();
+    if (byte < 0) return;
+    const SerialLine line = serialParser.push(static_cast<uint8_t>(byte));
+    if (line.kind != SerialLineKind::Pending) {
+      handleSerialLine(line);
+      return;
+    }
+  }
 }

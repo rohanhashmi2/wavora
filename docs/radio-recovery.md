@@ -1,6 +1,6 @@
 # Radio errors and recovery
 
-The controller reports the RadioLib error number and, if its one cleanup attempt also fails, that error number separately. Serial remains responsive after the call returns; the menu still works when transmission is unavailable. Successful command text is unchanged. The Serial parser itself is still blocking.
+The controller reports the RadioLib error number and, if its one cleanup attempt also fails, that error number separately. Serial input does not wait for missing bytes; the menu still works when transmission is unavailable. Successful command text is unchanged. RF sends and group execution are synchronous, so the sketch resumes polling Serial after the operation returns.
 
 - **Sent:** the firmware completed the command pulse sequence and RadioLib reported standby. This is not a lamp acknowledgment.
 - **Failed before emission:** initial standby, frequency selection, or direct-TX setup failed before the firmware generated command pulses. No command was replayed. A successful cleanup leaves the radio available for a new explicit command.
@@ -16,3 +16,11 @@ Preparing a command does not change the preset index. A successful send commits 
 If the radio is available, explicitly send `tw`, `tc`, or `tn` to re-establish the software cycle. These are the existing warmer, cooler, or night commands and **do change the lamp if it responds**. If the requested command succeeds at the transmitter, the next cycle starts at 2700 K, followed by 4000 K and 6500 K. A failed reset does not clear an unknown index, and there is no hidden synchronization command. A power cycle also resets the volatile index to its startup value, not the physical lamp state.
 
 Group sends report each attempted command in order. A radio error stops the group without undoing completed sends or attempting the remaining lamps.
+
+## Serial input
+
+Use 115200 baud and select **Newline** or **Both NL & CR**. Input is case-insensitive, trims leading and trailing ASCII whitespace, and uses LF to finish each line. A CR before LF is accepted; a bare CR is not a delimiter. `m` shows the menu.
+
+The sketch reads at most 16 available bytes and handles at most one complete line per loop. A line can have up to 32 bytes before LF, including spaces and any CR. If a line exceeds that limit, all remaining bytes up to LF are discarded and one `Command line too long.` rejection is printed. Embedded non-printable or non-ASCII bytes are rejected; empty lines and malformed commands do not send RF.
+
+There is no partial-line timeout. Unfinished input stays buffered until LF or restart, and sitting idle never executes it. If you did not intend to complete a pending line, restart to discard it without submitting it. An already-oversized line can be cleared by sending LF, which rejects it without sending RF.

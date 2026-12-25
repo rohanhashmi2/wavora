@@ -42,6 +42,12 @@ struct MockSerial {
   std::string input;
   void begin(int baud) { std::printf("baud %d\n", baud); }
   bool available() const { return !input.empty(); }
+  int read() {
+    if (input.empty()) return -1;
+    const unsigned char byte = input.front();
+    input.erase(0, 1);
+    return byte;
+  }
   String readStringUntil(char delimiter) {
     const auto end = input.find(delimiter);
     String line{input.substr(0, end)};
@@ -98,6 +104,7 @@ struct CC1101 {
 """
 
 DRIVER = r"""
+#include <cassert>
 #include "SPI.h"
 
 MockSerial Serial;
@@ -109,6 +116,7 @@ void run(const std::string& input) {
   std::printf("input: %s\n", input.c_str());
   Serial.input = input + '\n';
   loop();
+  assert(Serial.input.empty());
 }
 
 int main() {
@@ -158,6 +166,11 @@ def main():
 
         reference = trace(legacy, [])
         actual = trace(modular, sorted(modular.parent.glob("*.cpp")))
+        # Only the legacy Stream API emits this mock-only call marker.
+        markers = reference.count("read delimiter 10")
+        if markers != sum(line.startswith("input: ") for line in reference):
+            raise SystemExit("Expected one legacy readStringUntil marker per input line")
+        reference = [line for line in reference if line != "read delimiter 10"]
         for line, (before, after) in enumerate(itertools.zip_longest(reference, actual), 1):
             if before != after:
                 raise SystemExit(f"Trace mismatch at line {line}: legacy={before!r}, modular={after!r}")
@@ -167,7 +180,10 @@ def main():
         words = {line.rsplit("0x", 1)[1] for line in actual if line.startswith("serial: ") and " | 0x" in line}
         if len(words) != 34:
             raise SystemExit(f"Expected all 34 RF words, saw {len(words)}")
-        print(f"Parity OK: {len(actual)} trace lines, 90 mock transmissions, all 34 RF words")
+        print(
+            f"Parity OK: {len(actual)} trace lines, 90 mock transmissions, all 34 RF words "
+            f"({markers} legacy-only read markers excluded)"
+        )
 
 
 if __name__ == "__main__":

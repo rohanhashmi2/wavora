@@ -78,6 +78,44 @@ CASES = {
     ),
 }
 
+SERIAL_CASES = {
+    "serial-lines": (
+        "Enter a two-character command.",
+        "Unknown action.",
+        "Unknown device.",
+        "Invalid character in command.",
+        "===== WAVORA V2 =====",
+        "Corner Right -> Brighter | 0x98CA2F",
+        "Corner Right -> OFF | 0x98CA1A",
+        "Corner Left -> OFF | 0x9E0C1A",
+        "Spiral Lamp -> OFF | 0x08C51A",
+        "LED Strip -> OFF | 0xBE5C02",
+    ),
+    "serial-fragments": ("Corner Left -> ON | 0x9E0C41", "Enter a two-character command."),
+    "serial-overflow": (
+        "Corner Right -> ON | 0x98CA41",
+        "overflow pending LF",
+        "Command line too long.",
+        "Corner Left -> ON | 0x9E0C41",
+    ),
+    "serial-faulted": (
+        "Radio error: -10",
+        "===== WAVORA V2 =====",
+        "Radio unavailable; power-cycle controller and radio.",
+        "===== WAVORA V2 =====",
+        "Radio unavailable; power-cycle controller and radio.",
+    ),
+}
+
+SERIAL_COUNTS = {
+    "serial-lines": {"serial: Enter a two-character command.": 4, "serial: Invalid character in command.": 3,
+                     "===== WAVORA V2 =====": 2},
+    "serial-fragments": {"serial: Enter a two-character command.": 1},
+    "serial-overflow": {"serial: Command line too long.": 1, "serial: Enter a two-character command.": 0},
+    "serial-faulted": {"serial: Radio unavailable; power-cycle controller and radio.": 3,
+                       "===== WAVORA V2 =====": 2},
+}
+
 
 def main():
     tests = Path(__file__).resolve().parent
@@ -102,7 +140,7 @@ def main():
             ],
             check=True,
         )
-        for scenario, messages in CASES.items():
+        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items()):
             run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
@@ -116,8 +154,13 @@ def main():
                 if cursor < 0:
                     raise SystemExit(f"{scenario}: missing or out-of-order {message!r}\n{run.stdout}")
                 cursor += len(message)
+            for message, count in SERIAL_COUNTS.get(scenario, {}).items():
+                actual = run.stdout.splitlines().count(message)
+                if actual != count:
+                    raise SystemExit(f"{scenario}: expected {count} lines for {message!r}, saw {actual}")
             print(f"PASS {scenario}")
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
+        print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
 
 
 if __name__ == "__main__":
