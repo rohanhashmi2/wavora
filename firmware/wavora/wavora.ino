@@ -2,10 +2,12 @@
 
 #include "LightingWorker.h"
 #include "SerialLineParser.h"
+#include "WifiManager.h"
 
 using namespace wavora;
 
 static LightingWorker worker;
+static WifiManager wifi;
 static SerialLineParser serialParser;
 static constexpr size_t kSerialBytesPerLoop = 16;
 
@@ -308,6 +310,38 @@ static void reportJobs() {
                   ? " (not sampled)" : "");
 }
 
+static const char* wifiStateName(WifiState state) {
+  switch (state) {
+    case WifiState::Disabled: return "disabled (no complete local configuration)";
+    case WifiState::Starting: return "starting station";
+    case WifiState::Connecting: return "connecting";
+    case WifiState::Connected: return "connected";
+    case WifiState::Failed: return "connection failed";
+    case WifiState::TimedOut: return "connection timed out";
+    case WifiState::Disconnected: return "disconnected";
+  }
+  return "unknown";
+}
+
+static void reportNetwork() {
+  const auto status = wifi.status();
+  Serial.printf("Wi-Fi: %s.\n", wifiStateName(status.state));
+  if (status.state == WifiState::Connected) {
+    if (status.ip[0] || status.ip[1] || status.ip[2] || status.ip[3]) {
+      Serial.printf("Local IPv4: %u.%u.%u.%u\n",
+                    static_cast<unsigned>(status.ip[0]), static_cast<unsigned>(status.ip[1]),
+                    static_cast<unsigned>(status.ip[2]), static_cast<unsigned>(status.ip[3]));
+    }
+    if (status.rssi != 0) Serial.printf("Signal: %ld dBm\n", static_cast<long>(status.rssi));
+    else Serial.println("Signal: unavailable.");
+  }
+  if (status.shutdownFailed) Serial.println("Wi-Fi station shutdown failed.");
+  if (status.state != WifiState::Disabled) {
+    Serial.printf("Heap free: %lu bytes (before Wi-Fi: %lu).\n", static_cast<unsigned long>(ESP.getFreeHeap()),
+                  static_cast<unsigned long>(status.heapBeforeStart));
+  }
+}
+
 static void reportFinished(const FinishedRequest& finished) {
   Serial.printf("Request %lu %s.\n", static_cast<unsigned long>(finished.id),
                 finished.state == RequestState::Completed ? "completed" : "failed");
@@ -372,6 +406,9 @@ static void handleSerialLine(const SerialLine& line) {
     case SerialLineKind::Jobs:
       reportJobs();
       return;
+    case SerialLineKind::Net:
+      reportNetwork();
+      return;
     case SerialLineKind::SetTemperaturePreference:
       submitRequest(LightingRequest::temperature(line.temperature, line.selection));
       return;
@@ -416,6 +453,7 @@ static void handleSerialLine(const SerialLine& line) {
 }
 
 void loop() {
+  wifi.poll();
   serviceWorkerOutput();
   for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {
     if (!Serial.available()) {

@@ -4,6 +4,7 @@
 import itertools
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -65,6 +66,8 @@ struct MockSerial {
 extern MockSerial Serial;
 struct MockESP { uint32_t getFreeHeap() const { return 100000; } };
 extern MockESP ESP;
+extern uint32_t mockMillis;
+inline unsigned long millis() { return mockMillis; }
 """
 
 SPI = r"""
@@ -154,12 +157,21 @@ int main() {
 """
 
 
+def copy_sketch(source, destination):
+    """Build only checked-in source shapes, without reading local credentials."""
+    destination.mkdir()
+    for path in source.iterdir():
+        if path.suffix in (".h", ".cpp", ".ino") and path.name != "arduino_secrets.h":
+            shutil.copyfile(path, destination / path.name)
+
+
 def main():
     firmware = Path(__file__).resolve().parents[1]
     legacy = firmware / "legacy/RF_CONTROLLER/RF_CONTROLLER.ino"
-    modular = firmware / "wavora/wavora.ino"
     with tempfile.TemporaryDirectory(prefix="wavora-2b-parity-") as directory:
         work = Path(directory)
+        modular = work / "wavora/wavora.ino"
+        copy_sketch(firmware / "wavora", modular.parent)
         for name, source in (
             ("Arduino.h", ARDUINO), ("SPI.h", SPI), ("RadioLib.h", RADIOLIB),
             ("driver.cpp", DRIVER),
@@ -167,7 +179,7 @@ def main():
             (work / name).write_text(source, encoding="utf-8")
 
         def trace(sketch, modules):
-            executable = work / sketch.stem
+            executable = work / (sketch.stem + "-trace")
             subprocess.run(
                 [
                     os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",

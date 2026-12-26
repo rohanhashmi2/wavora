@@ -23,11 +23,21 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 2. Select **Tools → Board → DOIT ESP32 DEVKIT V1** (FQBN `esp32:esp32:esp32doit-devkit-v1`).
 3. Choose **Sketch → Verify/Compile** to build without changing a connected board. **Upload** writes firmware to the board and requires the correct USB port; it is not needed to check the build.
 
+### Optional home Wi-Fi
+
+1. Copy [`firmware/wavora/arduino_secrets.h.example`](firmware/wavora/arduino_secrets.h.example) to `firmware/wavora/arduino_secrets.h`.
+2. Edit only the ignored copy: set `SECRET_SSID` and `SECRET_PASS` to the name and passphrase of your secured **2.4 GHz** home network. These are C++ string literals; escape embedded quotes and backslashes as needed. Keep **Core Debug Level** set to **None**.
+3. Verify using the same board selection. A missing file or either value left empty disables Wi-Fi without disabling Serial lighting control. No separate Wi-Fi library is needed.
+
+Do not share the secrets file or firmware built with real credentials; the compiled artifacts contain them. Share diagnostic logs only after removing private network details such as the local IP address. This milestone does not provide a settings UI or persist credentials separately.
+
 ## Use Serial
 
 On a board running Wavora, open Serial Monitor at **115200 baud** and select **Newline** (LF) or **Both NL & CR** (CRLF). Send `m` for the menu, `r1` to turn on the right lamp, `l+` to brighten the left lamp, `tt` to cycle the strip temperature, or `a0` to turn all supported lights off. Commands are case-insensitive; a line is not processed until LF arrives. See the [command and recovery guide](docs/radio-recovery.md#serial-input) and the [RF command reference](docs/rf-reference.md#device-registry).
 
 Mutations print `Request <id> accepted.` and later `Request <id> completed.` or `failed`, followed by the detailed result. Four pending requests fit behind the active operation; additional submissions are explicitly rejected when that queue is full. `jobs` reports worker health, active and pending IDs, result capacity, and memory diagnostics. `state` and `temp` read the last published estimates even while the worker is busy.
+
+`net` reports Wi-Fi status, local IPv4 and signal when available, and free heap before Wi-Fi startup and at query time. The startup attempt has a 15-second deadline. Wavora does not retry or reconnect automatically; restart to request another attempt. The installed core can make one internal retry on its first disconnect.
 
 For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can occupy the worker for several seconds.
 
@@ -44,6 +54,7 @@ Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP3
 ```sh
 python3 firmware/tests/verify_legacy_parity.py
 python3 firmware/tests/verify_radio_failures.py
+python3 firmware/tests/verify_radio_failures.py --mock-wifi
 python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
 python3 firmware/tests/verify_request_scheduler.py
@@ -76,6 +87,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **Milestones 4A.2 and 4A are complete.** The [4A.2 closeout](docs/handoff.md#milestone-4a2-verification-closeout) records the successful owner Arduino IDE Verify, owner-reported hardware checks and runtime diagnostics, and independent scheduler simulation. Full integration ASan coverage remains outstanding due to a reproduced macOS sanitizer startup deadlock. Lighting requests still execute one at a time; excessive input can overflow the UART independently of the request queue.
 
-**Next: Wi-Fi connectivity.** Networking, the local API, persistence, and the web UI are not implemented.
+**Milestone 4B.1 is complete.** The owner verified both Wi-Fi build configurations in Arduino IDE and reported that Serial lighting continued to work without Wi-Fi, while connecting, while connected, and after link loss. The [4B.1 closeout](docs/handoff.md#milestone-4b1-verification-closeout) records the functional checks, sampled resource measurements, and independent simulation separately. On-air RF timing and long-duration reliability were not measured.
+
+**Next: 4B.2 — automatic Wi-Fi reconnection and recovery.** HTTP, the local API, mDNS, persistence, and the web UI are not implemented.
 
 No repository license has been selected.

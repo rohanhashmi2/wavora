@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-from verify_legacy_parity import ARDUINO, SPI
+from verify_legacy_parity import ARDUINO, SPI, copy_sketch
 
 
 ARDUINO_WITH_GPIO_OBSERVER = """
@@ -316,22 +316,61 @@ TEMPERATURE_CASES = {
 }
 
 
+NETWORK_DISABLED = {
+    "net-disabled": ("Wi-Fi: disabled", "Invalid lighting request.", "Command line too long.",
+                     "Corner Right -> ON | 0x98CA41"),
+}
+NETWORK_CONFIGURED = {
+    "net-connected": (
+        "Wi-Fi: starting station.", "Wi-Fi: connecting.", "Request 1 accepted.", "Wi-Fi: connecting.",
+        "Lighting worker: ready.", "Active: 1.", "request 1 in progress.", "Power: unknown",
+        "Selected temperature preference: Warm", "Request 1 completed.", "Corner Right -> ON | 0x98CA41",
+        "Power: estimated on", "Wi-Fi: connected.", "Local IPv4: 192.0.2.10",
+        "Signal: -47 dBm", "Wi-Fi: connected.", "Signal: unavailable.", "Wi-Fi: disconnected.",
+    ),
+    "net-timeout": ("Wi-Fi: starting station.", "Wi-Fi: connecting.", "Wi-Fi: connecting.",
+                    "Wi-Fi: connection timed out.", "Corner Right -> ON | 0x98CA41"),
+    "net-station-timeout": ("Wi-Fi: starting station.", "Wi-Fi: starting station.",
+                            "Wi-Fi: connection timed out.", "Corner Right -> ON | 0x98CA41"),
+    "net-mode-failed": ("Wi-Fi: connection failed.", "Wi-Fi station shutdown failed.",
+                        "Corner Right -> ON | 0x98CA41"),
+    "net-connect-failed": ("Wi-Fi: starting station.", "Wi-Fi: connection failed.",
+                           "Corner Right -> ON | 0x98CA41"),
+    "net-auth-failed": ("Wi-Fi: starting station.", "Wi-Fi: connecting.",
+                        "Wi-Fi: connection failed.", "Corner Right -> ON | 0x98CA41"),
+}
+TEST_SSID = "wavora-host-test-network"
+TEST_PASSWORD = "mock-passphrase-only"
+
+
 def main():
     cases = dict((*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
-                  *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items()))
+                  *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items(),
+                  *NETWORK_DISABLED.items()))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", action="append", choices=cases, help="run only this scenario (repeatable)")
+    parser.add_argument("--case", action="append", choices=[*cases, *NETWORK_CONFIGURED],
+                        help="run only this scenario (repeatable)")
+    parser.add_argument("--mock-wifi", action="store_true", help="run configured network cases with mock credentials")
     parser.add_argument("--sanitizer", choices=("address", "undefined", "address,undefined"))
     parser.add_argument("--timeout", type=float, default=5, help="per-scenario timeout in seconds (default: 5)")
     parser.add_argument("--verbose", action="store_true", help="print scenario progress and captured diagnostics")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
+    if args.mock_wifi:
+        cases = NETWORK_CONFIGURED
+    if args.case and any(case not in cases for case in args.case):
+        parser.error("configured network cases require --mock-wifi; other cases require the default build")
 
     tests = Path(__file__).resolve().parent
-    sketch = tests.parent / "wavora"
     with tempfile.TemporaryDirectory(prefix="wavora-radio-failures-") as directory:
         work = Path(directory)
+        sketch = work / "wavora"
+        copy_sketch(tests.parent / "wavora", sketch)
+        if args.mock_wifi:
+            (sketch / "arduino_secrets.h").write_text(
+                f'#define SECRET_SSID "{TEST_SSID}"\n#define SECRET_PASS "{TEST_PASSWORD}"\n', encoding="utf-8"
+            )
         for name, source in (
             ("parity_arduino.h", ARDUINO),
             ("Arduino.h", ARDUINO_WITH_GPIO_OBSERVER),
@@ -346,6 +385,7 @@ def main():
                 os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 *([f"-fsanitize={args.sanitizer}", "-fno-sanitize-recover=all"] if args.sanitizer else []),
                 "-I", work, "-I", sketch, "-I", tests / "freertos-mock", "-pthread",
+                *(["-DWAVORA_TEST_WIFI", "-I", tests / "wifi-mock"] if args.mock_wifi else []),
                 "-x", "c++", sketch / "wavora.ino",
                 *sorted(sketch.glob("*.cpp")), tests / "radio_failure_cases.cpp",
                 "-o", executable,
@@ -370,6 +410,9 @@ def main():
                 print(run.stderr, file=sys.stderr, end="")
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
+            if args.mock_wifi and any(secret in run.stdout or secret in run.stderr
+                                      for secret in (TEST_SSID, TEST_PASSWORD)):
+                raise SystemExit(f"{scenario}: network credentials appeared in output")
             if scenario == "lifecycle" and sum(
                 line.startswith("spi ") for line in run.stdout.splitlines()
             ) != 1:
@@ -390,12 +433,16 @@ def main():
         if args.case:
             print(f"Selected checks passed: {len(args.case)} scenarios")
             return
+        if args.mock_wifi:
+            print(f"Configured Wi-Fi checks passed: {len(cases)} scenarios")
+            return
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
         print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")
         print(f"Selected target checks passed: {len(BATCH_CASES)} scenarios")
         print(f"Fixed scene checks passed: {len(SCENE_CASES)} scenarios")
         print(f"Temperature preference checks passed: {len(TEMPERATURE_CASES)} scenarios")
+        print(f"Unconfigured Wi-Fi checks passed: {len(NETWORK_DISABLED)} scenario")
 
 
 if __name__ == "__main__":

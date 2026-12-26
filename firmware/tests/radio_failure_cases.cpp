@@ -8,9 +8,15 @@
 #include "CommandService.h"
 #include "SerialLineParser.h"
 
+#ifdef WAVORA_TEST_WIFI
+#include <WiFi.h>
+FakeWiFi WiFi;
+#endif
+
 MockSerial Serial;
 MockSPI SPI;
 MockESP ESP;
+uint32_t mockMillis = 0;
 void setup();
 void loop();
 
@@ -1183,6 +1189,91 @@ void rawSerial(const char* line) {
   assert(Serial.input.empty());
 }
 
+#ifndef WAVORA_TEST_WIFI
+void serialNetDisabled() {
+  rawSerial(" NeT \r");
+  rawSerial("net extra");
+  Serial.input = std::string(30, ' ') + "net\n";
+  loop();
+  assert(Serial.input.size() == 18);
+  loop();
+  assert(Serial.input.size() == 2);
+  loop();
+  assert(Serial.input.empty() && words.empty());
+  expectSend();
+  serial("r1");
+}
+#else
+void serialNetConnected() {
+  rawSerial("net");
+  assert(WiFi.starts == 1 && WiFi.STA.connectCalls == 0 && words.empty());
+  WiFi.STA.ready = true;
+  WiFi.link = WL_IDLE_STATUS;  // Associated without IPv4 must not report connected.
+  rawSerial("net");
+  assert(WiFi.STA.connectCalls == 1 && WiFi.ipReads == 0);
+
+  expectSend();
+  duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
+  rawSerial("r1");
+  mock_rtos::task().pump();
+  assert(words.empty());
+  rawSerial("net");
+  rawSerial("jobs");
+  rawSerial("state r");
+  rawSerial("temp");
+  mock_rtos::task().pump();
+  rawSerial("state r");  // Drain completion and see the newly published snapshot.
+  assert(words.size() == 1 && WiFi.STA.connectCalls == 1 && WiFi.stops == 0);
+
+  WiFi.link = WL_CONNECTED;
+  rawSerial("net");
+  WiFi.signal = 0;
+  rawSerial("net");
+  assert(WiFi.ipReads == 2 && WiFi.signalReads == 2);
+  WiFi.link = WL_CONNECTION_LOST;
+  rawSerial("net");
+  WiFi.link = WL_CONNECTED;  // Late driver event cannot revive the application attempt.
+  rawSerial("net");
+  assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.STA.connectCalls == 1);
+  assert(WiFi.ipReads == 2 && WiFi.signalReads == 2 && words.size() == 1);
+}
+
+void serialNetTimeout(bool stationNeverReady) {
+  constexpr uint32_t first = UINT32_MAX - 100;
+  mockMillis = first;
+  rawSerial("net");
+  WiFi.STA.ready = !stationNeverReady;
+  WiFi.link = stationNeverReady ? WL_STOPPED : WL_NO_SSID_AVAIL;
+  rawSerial("net");
+  mockMillis = first + uint32_t{14999};
+  rawSerial("net");
+  assert(WiFi.stops == 0 && words.empty());
+  mockMillis = first + uint32_t{15000};
+  WiFi.link = WL_CONNECTED;  // Too late under the application deadline.
+  rawSerial("net");
+  rawSerial("net");
+  assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.ipReads == 0);
+  assert(WiFi.STA.connectCalls == (stationNeverReady ? 0u : 1u));
+  expectSend();
+  serial("r1");
+}
+
+void serialNetFailed(const std::string& scenario) {
+  WiFi.startOk = scenario != "net-mode-failed";
+  WiFi.STA.connectOk = scenario != "net-connect-failed";
+  WiFi.stopOk = scenario != "net-mode-failed";
+  rawSerial("net");
+  WiFi.STA.ready = true;
+  rawSerial("net");
+  WiFi.link = WL_CONNECT_FAILED;
+  rawSerial("net");
+  assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.ipReads == 0 && words.empty());
+  assert(WiFi.STA.connectCalls == (WiFi.startOk ? 1u : 0u));
+  expectSend();
+  serial("r1");
+}
+#endif
+
 void serialWorker() {
   std::vector<Step> steps;
   for (int i = 0; i < 5; ++i) {
@@ -1299,6 +1390,19 @@ int main(int argc, char** argv) {
     serialWorkerUnavailable(scenario == "serial-mutex-create-failed");
   } else {
     start();
+#ifdef WAVORA_TEST_WIFI
+    if (scenario == "net-connected") {
+      serialNetConnected();
+    } else if (scenario == "net-timeout" || scenario == "net-station-timeout") {
+      serialNetTimeout(scenario == "net-station-timeout");
+    } else if (scenario == "net-mode-failed" || scenario == "net-connect-failed" || scenario == "net-auth-failed") {
+      serialNetFailed(scenario);
+    } else
+#else
+    if (scenario == "net-disabled") {
+      serialNetDisabled();
+    } else
+#endif
     if (scenario == "serial-worker") {
       serialWorker();
     } else if (scenario == "serial-result-context") {
