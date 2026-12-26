@@ -2,18 +2,27 @@
 
 #if __has_include("arduino_secrets.h")
 #include "arduino_secrets.h"
+#endif
+
+#if defined(SECRET_SSID) && defined(SECRET_PASS)
 #include <Arduino.h>
 #include <WiFi.h>
 #endif
 
 namespace wavora {
 
-#if __has_include("arduino_secrets.h")
+#if defined(SECRET_SSID) && defined(SECRET_PASS)
 namespace {
 
 constexpr uint32_t kConnectionTimeoutMs = 15000;
 constexpr char kSsid[] = SECRET_SSID;
 constexpr char kPassword[] = SECRET_PASS;
+constexpr bool kConfigured = kSsid[0] != '\0' && kPassword[0] != '\0';
+
+template <typename Address>
+uint32_t ipv4Key(const Address& ip) {
+  return (uint32_t{ip[0]} << 24) | (uint32_t{ip[1]} << 16) | (uint32_t{ip[2]} << 8) | ip[3];
+}
 
 uint32_t retryDelayMs(uint32_t retryCount) {
   return retryCount < 5 ? (uint32_t{2000} << retryCount) : uint32_t{60000};
@@ -36,7 +45,7 @@ bool hasCurrentIpv4() {
 }  // namespace
 
 void WifiManager::poll() {
-  if (kSsid[0] == '\0' || kPassword[0] == '\0' || shutdownFailed_) return;
+  if (!kConfigured || shutdownFailed_) return;
 
   if (state_ == WifiState::Disabled) {
     heapBeforeStart_ = ESP.getFreeHeap();
@@ -68,11 +77,13 @@ void WifiManager::poll() {
     if (hasCurrentIpv4()) {
       state_ = WifiState::Connected;
       retryCount_ = 0;
+      discovery_.poll(ipv4Key(WiFi.localIP()));
     } else if (WiFi.status() == WL_CONNECT_FAILED) {
       stop(WifiState::Failed);
     }
-  } else if (state_ == WifiState::Connected && !hasCurrentIpv4()) {
-    stop(WifiState::Disconnected);
+  } else if (state_ == WifiState::Connected) {
+    if (hasCurrentIpv4()) discovery_.poll(ipv4Key(WiFi.localIP()));
+    else stop(WifiState::Disconnected);
   }
 }
 
@@ -86,6 +97,7 @@ void WifiManager::startAttempt() {
 
 void WifiManager::stop(WifiState reason) {
   state_ = reason;
+  discovery_.poll(0);
   // A full driver/interface stop separates attempts, including the core's
   // internal first-disconnect retry. Never start again if it returns failure.
   shutdownFailed_ = !WiFi.mode(WIFI_OFF);
@@ -101,7 +113,8 @@ WifiStatus WifiManager::status() const {
   result.heapBeforeStart = heapBeforeStart_;
   result.retryCount = retryCount_;
   result.shutdownFailed = shutdownFailed_;
-#if __has_include("arduino_secrets.h")
+#if defined(SECRET_SSID) && defined(SECRET_PASS)
+  if (!kConfigured) return result;
   result.retryScheduled = !shutdownFailed_ && inBackoff(state_);
   if (result.retryScheduled) {
     const auto elapsed = elapsedSince(phaseStartedAt_);
@@ -116,6 +129,7 @@ WifiStatus WifiManager::status() const {
       const auto ip = WiFi.localIP();
       for (uint8_t i = 0; i < 4; ++i) result.ip[i] = ip[i];
       result.rssi = WiFi.RSSI();
+      result.discovery = discovery_.status(ipv4Key(ip));
     }
   }
 #endif

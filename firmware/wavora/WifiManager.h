@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "DiscoveryManager.h"
+
 namespace wavora {
 
 enum class WifiState : uint8_t { Disabled, Starting, Connecting, Connected, Failed, TimedOut, Disconnected };
@@ -15,6 +17,7 @@ struct WifiStatus {
   uint32_t retryInMs = 0;
   bool retryScheduled = false;
   bool shutdownFailed = false;
+  DiscoveryState discovery = DiscoveryState::Inactive;
 };
 
 // Owned only by the Arduino loop. No application Wi-Fi task or callbacks.
@@ -32,6 +35,7 @@ class WifiManager {
   uint32_t heapBeforeStart_ = 0;
   uint32_t retryCount_ = 0;
   bool shutdownFailed_ = false;
+  DiscoveryManager discovery_;
 };
 
 }  // namespace wavora

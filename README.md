@@ -26,8 +26,8 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 ### Optional home Wi-Fi
 
 1. Copy [`firmware/wavora/arduino_secrets.h.example`](firmware/wavora/arduino_secrets.h.example) to `firmware/wavora/arduino_secrets.h`.
-2. Edit only the ignored copy: set `SECRET_SSID` and `SECRET_PASS` to the name and passphrase of your secured **2.4 GHz** home network. These are C++ string literals; escape embedded quotes and backslashes as needed. Keep **Core Debug Level** set to **None**.
-3. Verify using the same board selection. A missing file or either value left empty disables Wi-Fi without disabling Serial lighting control. No separate Wi-Fi library is needed.
+2. Edit only the ignored copy: uncomment `SECRET_SSID` and `SECRET_PASS` and set them to the name and passphrase of your secured **2.4 GHz** home network. These are C++ string literals; escape embedded quotes and backslashes as needed. Keep **Core Debug Level** set to **None**.
+3. Verify using the same board selection. A missing file, missing definition, or empty value disables Wi-Fi without disabling Serial lighting control. To keep networking libraries out of the offline build, omit the file or leave at least one definition commented out. No separate library install is needed.
 
 Do not share the secrets file or firmware built with real credentials; the compiled artifacts contain them. Share diagnostic logs only after removing private network details such as the local IP address. This milestone does not provide a settings UI or persist credentials separately.
 
@@ -47,6 +47,14 @@ Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/
 
 Use `temp` to see the preference, `temp cool` to change it, or `temp neutral rl` to adjust only the two corners now. The preference still applies globally to future scenes. The operation never powers on lamps and restores their previous estimated brightness after changing temperature. It can visibly dim lamps during restoration; wait for its result before deciding what recovery is needed. See the [temperature commands and recovery](docs/radio-recovery.md#temperature-preferences).
 
+## Local discovery
+
+On configured firmware, `net` also reports discovery for `wavora.local`: **inactive** without a usable station IPv4, **available** when the ESP32 registered it locally, or **failed** while waiting to retry discovery. Wi-Fi can work even if discovery fails. The numeric IPv4 from `net` remains the fallback.
+
+On a Mac on the same local network, run `dns-sd -G v4 wavora.local`. Compare the returned address with `net`; press **Ctrl-C** to stop the continuing lookup. A locally registered name is not proof another device can resolve it. Client isolation, blocked multicast, and duplicate hostnames can prevent reliable resolution. Use one Wavora per multicast domain for this milestone; there is no application-level collision detection or renaming.
+
+Do not expect `wavora.local` to load a page in a browser: firmware does not start an HTTP server or advertise an HTTP service. Use USB Serial for lighting control.
+
 ## Run host tests
 
 Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP32, or CC1101 is needed for these tests. Run from the repository root:
@@ -57,6 +65,8 @@ python3 firmware/tests/verify_radio_failures.py
 python3 firmware/tests/verify_radio_failures.py --mock-wifi
 python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete ssid
 python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete password
+python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete missing-ssid
+python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete missing-password
 python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
 python3 firmware/tests/verify_request_scheduler.py
@@ -93,6 +103,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **Milestone 4B.2 is complete for the tested scope.** The owner verified the configured build in Arduino IDE and reported recovery from a router outage without resetting the ESP32. The [4B.2 closeout](docs/handoff.md#milestone-4b2-verification-closeout) records the hardware checks, sampled memory, independent simulation, and deferred integration checks.
 
-**Next: 4B.3 — local network discovery via mDNS.** mDNS, HTTP, the local API, persistence, and the web UI are not implemented.
+**Milestones 4B.3 and 4B are complete for the tested scope.** The owner verified the configured build in Arduino IDE, resolved `wavora.local` from macOS, and ran a lighting scene with discovery active. The [4B.3 closeout](docs/handoff.md#milestone-4b3-verification-closeout) records the results and remaining checks.
+
+**Next: 4C — authenticated local HTTP/REST API.** The future web interface and API will require an owner-managed administrator username and password. The [access requirements](docs/architecture.md#authenticated-local-access) include evaluating HTTPS and defining the trusted LAN security model before enabling network lighting mutations. mDNS only discovers the device; it does not control access. Do not expose Wavora through port forwarding or public internet access. HTTP, authentication, persistence, and the web UI remain unimplemented.
 
 No repository license has been selected.

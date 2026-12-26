@@ -342,6 +342,10 @@ static void reportNetwork() {
   } else {
     Serial.println("Next Wi-Fi retry: not scheduled.");
   }
+  const char* discovery = "inactive";
+  if (status.discovery == DiscoveryState::Available) discovery = "available (registered locally)";
+  if (status.discovery == DiscoveryState::Failed) discovery = "failed (retrying while connected)";
+  Serial.printf("mDNS: %s.local — %s.\n", kDiscoveryHostname, discovery);
   if (status.state != WifiState::Disabled) {
     Serial.printf("Heap free: %lu bytes (before Wi-Fi: %lu).\n", static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(status.heapBeforeStart));

@@ -9,8 +9,9 @@
 #include "SerialLineParser.h"
 
 #ifdef WAVORA_TEST_WIFI
-#include <WiFi.h>
+#include <ESPmDNS.h>
 FakeWiFi WiFi;
+FakeMDNS MDNS;
 #endif
 
 MockSerial Serial;
@@ -1204,6 +1205,7 @@ void serialNetDisabled() {
   serial("r1");
 #ifdef WAVORA_TEST_WIFI_INCOMPLETE
   assert(WiFi.starts == 0 && WiFi.stops == 0 && WiFi.STA.connectCalls == 0);
+  assert(MDNS.begins == 0 && MDNS.ends == 0);
 #endif
 }
 #else
@@ -1238,18 +1240,21 @@ void serialNetConnected() {
   mock_rtos::task().pump();
   rawSerial("state r");  // Drain completion and see the newly published snapshot.
   assert(words.size() == 1 && WiFi.STA.connectCalls == 1 && WiFi.stops == 0);
+  assert(MDNS.begins == 0 && MDNS.ends == 0);
 
   provideIpv4();
   rawSerial("net");
   WiFi.signal = 0;
   rawSerial("net");
-  assert(WiFi.ipReads == 2 && WiFi.signalReads == 2);
+  assert(WiFi.ipReads == 4 && WiFi.signalReads == 2);
+  assert(MDNS.begins == 1 && MDNS.ends == 0 && MDNS.initialized);
   WiFi.link = WL_CONNECTION_LOST;
   rawSerial("net");
   WiFi.link = WL_CONNECTED;  // Late driver event cannot revive the application attempt.
   rawSerial("net");
   assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.STA.connectCalls == 1);
-  assert(WiFi.ipReads == 2 && WiFi.signalReads == 2 && words.size() == 1);
+  assert(WiFi.ipReads == 4 && WiFi.signalReads == 2 && words.size() == 1);
+  assert(MDNS.begins == 1 && MDNS.ends == 1 && !MDNS.initialized);
 
   mockMillis = 1999;
   expectSend();
@@ -1268,12 +1273,13 @@ void serialNetConnected() {
   rawSerial("net");
   WiFi.link = WL_CONNECTED;  // A stale status alone cannot finish the new attempt.
   rawSerial("net");
-  assert(WiFi.STA.connectCalls == 2 && WiFi.ipReads == 2 && words.size() == 1);
+  assert(WiFi.STA.connectCalls == 2 && WiFi.ipReads == 4 && words.size() == 1);
   provideIpv4();
   rawSerial("net");
   rawSerial("jobs");
   rawSerial("state r");
-  assert(WiFi.ipReads == 3 && words.size() == 1);
+  assert(WiFi.ipReads == 8 && words.size() == 1);
+  assert(MDNS.begins == 2 && MDNS.ends == 1 && MDNS.initialized);
   mock_rtos::task().pump();
   rawSerial("state l");
   assert((words == std::vector<uint32_t>{0x98CA41, 0x9E0C41}));
@@ -1295,6 +1301,7 @@ void serialNetTimeout(bool stationNeverReady) {
   rawSerial("net");
   rawSerial("net");
   assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.ipReads == 0);
+  assert(MDNS.begins == 0 && MDNS.ends == 0);
   assert(WiFi.STA.connectCalls == (stationNeverReady ? 0u : 1u));
   expectSend();
   serial("r1");
@@ -1307,7 +1314,8 @@ void serialNetTimeout(bool stationNeverReady) {
   rawSerial("net");
   provideIpv4();
   rawSerial("net");
-  assert(WiFi.starts == 2 && WiFi.stops == 1 && WiFi.ipReads == 1 && words.size() == 1);
+  assert(WiFi.starts == 2 && WiFi.stops == 1 && WiFi.ipReads == 2 && words.size() == 1);
+  assert(MDNS.begins == 1 && MDNS.ends == 0 && MDNS.initialized);
 }
 
 void serialNetFailed(const std::string& scenario) {
@@ -1320,6 +1328,7 @@ void serialNetFailed(const std::string& scenario) {
   rawSerial("net");
   assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.ipReads == 0 && words.empty());
   assert(WiFi.STA.connectCalls == (WiFi.startOk ? 1u : 0u));
+  assert(MDNS.begins == 0 && MDNS.ends == 0);
   expectSend();
   serial("r1");
 }
@@ -1370,6 +1379,63 @@ void serialNetShutdownFailed() {
   assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.STA.connectCalls == 1 && WiFi.ipReads == 0);
   expectSend();
   serial("r1");
+}
+
+void serialMdnsAddressChange() {
+  rawSerial("net");
+  stationReady();
+  rawSerial("net");
+  provideIpv4();
+  for (auto& octet : WiFi.ip) octet = 0;
+  rawSerial("net");
+  assert(MDNS.begins == 0 && MDNS.ends == 0);
+  WiFi.ip[0] = 192;
+  WiFi.ip[2] = 2;
+  WiFi.ip[3] = 10;
+  rawSerial("net");
+  assert(MDNS.begins == 1 && MDNS.ends == 0 && MDNS.initialized);
+  WiFi.ip[3] = 11;
+  rawSerial("net");
+  assert(MDNS.begins == 2 && MDNS.ends == 1 && MDNS.initialized);
+  for (unsigned i = 0; i < 32; ++i) loop();
+  assert(MDNS.begins == 2 && MDNS.ends == 1);
+  for (auto& octet : WiFi.ip) octet = 0;
+  rawSerial("net");
+  rawSerial("net");
+  assert(MDNS.begins == 2 && MDNS.ends == 2 && !MDNS.initialized);
+  assert(WiFi.starts == 1 && WiFi.stops == 0 && words.empty());
+}
+
+void serialMdnsRetry() {
+  mockMillis = UINT32_MAX - 100;
+  rawSerial("net");
+  stationReady();
+  rawSerial("net");
+  MDNS.failure = FakeMDNS::Failure::Init;
+  provideIpv4();
+  rawSerial("net");
+  assert(MDNS.begins == 1 && MDNS.ends == 1 && !MDNS.initialized);
+  mockMillis += 4999;
+  WiFi.ip[3] = 11;  // DHCP change must not bypass a pending discovery retry.
+  rawSerial("net");
+  assert(MDNS.begins == 1 && MDNS.ends == 1);
+  ++mockMillis;
+  MDNS.failure = FakeMDNS::Failure::Hostname;
+  rawSerial("net");
+  assert(MDNS.begins == 2 && MDNS.ends == 2 && !MDNS.initialized);
+  assert(words.empty());
+  expectSend();
+  serial("r1");
+  mockMillis += 4999;
+  rawSerial("net");
+  assert(MDNS.begins == 2 && MDNS.ends == 2);
+  ++mockMillis;
+  MDNS.failure = FakeMDNS::Failure::None;
+  rawSerial("net");
+  rawSerial("net");
+  assert(MDNS.begins == 3 && MDNS.ends == 2 && MDNS.initialized);
+  assert(WiFi.starts == 1 && WiFi.stops == 0 && WiFi.STA.connectCalls == 1);
+  assert((words == std::vector<uint32_t>{0x98CA41}));
 }
 #endif
 
@@ -1500,6 +1566,10 @@ int main(int argc, char** argv) {
       serialNetBackoff();
     } else if (scenario == "net-shutdown-failed") {
       serialNetShutdownFailed();
+    } else if (scenario == "mdns-address-change") {
+      serialMdnsAddressChange();
+    } else if (scenario == "mdns-retry") {
+      serialMdnsRetry();
     } else
 #else
     if (scenario == "net-disabled" || scenario == "net-incomplete") {

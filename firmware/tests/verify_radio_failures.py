@@ -318,7 +318,7 @@ TEMPERATURE_CASES = {
 
 NETWORK_DISABLED = {
     "net-disabled": ("Wi-Fi: disabled", "Wi-Fi retry count: 0.", "Next Wi-Fi retry: not scheduled.",
-                     "Heap free:", "Invalid lighting request.", "Command line too long.",
+                     "mDNS: wavora.local — inactive.", "Heap free:", "Invalid lighting request.", "Command line too long.",
                      "Corner Right -> ON | 0x98CA41"),
 }
 NETWORK_INCOMPLETE = {"net-incomplete": NETWORK_DISABLED["net-disabled"]}
@@ -328,8 +328,10 @@ NETWORK_CONFIGURED = {
         "Lighting worker: ready.", "Active: 1.", "request 1 in progress.", "Power: unknown",
         "Selected temperature preference: Warm", "Request 1 completed.", "Corner Right -> ON | 0x98CA41",
         "Power: estimated on", "Wi-Fi: connected.", "Local IPv4: 192.0.2.10",
-        "Signal: -47 dBm", "Wi-Fi: connected.", "Signal: unavailable.", "Wi-Fi: disconnected.",
-        "Next Wi-Fi retry: 2000 ms.", "Next Wi-Fi retry: 1 ms.", "Wi-Fi: starting station.",
+        "Signal: -47 dBm", "mDNS: wavora.local — available (registered locally).",
+        "Wi-Fi: connected.", "Signal: unavailable.", "Wi-Fi: disconnected.",
+        "Next Wi-Fi retry: 2000 ms.", "mDNS: wavora.local — inactive.",
+        "Next Wi-Fi retry: 1 ms.", "Wi-Fi: starting station.",
         "Wi-Fi retry count: 1.", "Wi-Fi: connecting.", "Wi-Fi: connected.", "Wi-Fi retry count: 0.",
         "Active: 2.", "Power: estimated on", "Corner Left -> ON | 0x9E0C41",
     ),
@@ -355,6 +357,17 @@ NETWORK_CONFIGURED = {
     "net-shutdown-failed": ("Wi-Fi: connection timed out.",
                             "Wi-Fi station shutdown failed; automatic retries halted.",
                             "Next Wi-Fi retry: not scheduled.", "Corner Right -> ON | 0x98CA41"),
+    "mdns-address-change": (
+        "Wi-Fi: connected.", "mDNS: wavora.local — inactive.",
+        "Local IPv4: 192.0.2.10", "mDNS: wavora.local — available (registered locally).",
+        "Local IPv4: 192.0.2.11", "mDNS: wavora.local — available (registered locally).",
+        "Wi-Fi: connected.", "mDNS: wavora.local — inactive.",
+    ),
+    "mdns-retry": (
+        "Wi-Fi: connected.", "Local IPv4: 192.0.2.10", "mDNS: wavora.local — failed (retrying while connected).",
+        "Local IPv4: 192.0.2.11", "mDNS: wavora.local — failed (retrying while connected).",
+        "Corner Right -> ON | 0x98CA41", "Wi-Fi: connected.", "mDNS: wavora.local — available (registered locally).",
+    ),
 }
 TEST_SSID = "wavora-host-test-network"
 TEST_PASSWORD = "mock-passphrase-only"
@@ -369,8 +382,8 @@ def main():
                         help="run only this scenario (repeatable)")
     network = parser.add_mutually_exclusive_group()
     network.add_argument("--mock-wifi", action="store_true", help="run configured network cases with mock credentials")
-    network.add_argument("--mock-wifi-incomplete", choices=("ssid", "password"),
-                         help="test a mock configuration with the specified field empty")
+    network.add_argument("--mock-wifi-incomplete", choices=("ssid", "password", "missing-ssid", "missing-password"),
+                         help="test a mock configuration with an empty value or missing definition")
     parser.add_argument("--sanitizer", choices=("address", "undefined", "address,undefined"))
     parser.add_argument("--timeout", type=float, default=5, help="per-scenario timeout in seconds (default: 5)")
     parser.add_argument("--verbose", action="store_true", help="print scenario progress and captured diagnostics")
@@ -393,9 +406,10 @@ def main():
         if mock_wifi:
             ssid = "" if args.mock_wifi_incomplete == "ssid" else TEST_SSID
             password = "" if args.mock_wifi_incomplete == "password" else TEST_PASSWORD
-            (sketch / "arduino_secrets.h").write_text(
-                f'#define SECRET_SSID "{ssid}"\n#define SECRET_PASS "{password}"\n', encoding="utf-8"
-            )
+            config = "" if args.mock_wifi_incomplete == "missing-ssid" else f'#define SECRET_SSID "{ssid}"\n'
+            if args.mock_wifi_incomplete != "missing-password":
+                config += f'#define SECRET_PASS "{password}"\n'
+            (sketch / "arduino_secrets.h").write_text(config, encoding="utf-8")
         for name, source in (
             ("parity_arduino.h", ARDUINO),
             ("Arduino.h", ARDUINO_WITH_GPIO_OBSERVER),
@@ -463,7 +477,7 @@ def main():
             print(f"Configured Wi-Fi checks passed: {len(cases)} scenarios")
             return
         if args.mock_wifi_incomplete:
-            print(f"Incomplete Wi-Fi check passed (empty {args.mock_wifi_incomplete})")
+            print(f"Incomplete Wi-Fi check passed ({args.mock_wifi_incomplete})")
             return
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
