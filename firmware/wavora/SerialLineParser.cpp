@@ -44,6 +44,9 @@ bool parseSelection(const uint8_t*& cursor, const uint8_t* end, DeviceSelection&
 SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   const Token verb = takeToken(cursor, end);
   const SerialLine invalid{SerialLineKind::InvalidExtended, 0, 0, 0};
+  if (matches(verb, "jobs")) {
+    return cursor == end ? SerialLine{SerialLineKind::Jobs, 0, 0, 0} : invalid;
+  }
   if (matches(verb, "scene")) {
     const Token key = takeToken(cursor, end);
     if (cursor != end) return invalid;

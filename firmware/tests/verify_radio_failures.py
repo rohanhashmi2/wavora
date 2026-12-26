@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Inject deterministic RadioLib failures into the real Arduino sketch on a host."""
 
+import argparse
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -113,12 +115,57 @@ SERIAL_CASES = {
         "Corner Left -> ON | 0x9E0C41",
     ),
     "serial-faulted": (
+        "===== WAVORA V2 =====",
         "Radio error: -10",
-        "===== WAVORA V2 =====",
         "Radio unavailable; power-cycle controller and radio.",
         "===== WAVORA V2 =====",
         "Radio unavailable; power-cycle controller and radio.",
+        "Lighting worker: running; radio initialization failed.",
     ),
+    "serial-worker": (
+        "Request 1 accepted.",
+        "Last published snapshot (through request 0); request 1 in progress.",
+        "Power: unknown",
+        "Last published snapshot (through request 0); request 1 in progress.",
+        "Selected temperature preference: Warm",
+        "Request 2 accepted.", "Request 3 accepted.", "Request 4 accepted.", "Request 5 accepted.",
+        "Request rejected: pending queue full.",
+        "Lighting worker: ready.",
+        "Active: 1.",
+        "Pending: 4/4 (full)serial:  2serial:  3serial:  4serial:  5",
+        "Invalid lighting request.",
+        "Request 1 completed.", "Corner Right -> ON | 0x98CA41",
+        "Request 2 failed.", "Transmission outcome uncertain; lamp state unknown.",
+        "Request 3 completed.", "Spiral Lamp -> ON",
+        "Request 4 completed.", "LED Strip -> ON",
+        "Last published snapshot (through request 4); no active request.", "Power: estimated on",
+        "Request 5 completed.", "Corner Right -> OFF",
+        "Last published snapshot (through request 5); no active request.", "Power: estimated off",
+        "Active: none.", "Pending: 0/4", "Retained results: 0/4.",
+        "last sampled worker stack minimum free: 4096 bytes",
+    ),
+    "serial-result-context": (
+        "Request 1 accepted.", "Request 2 accepted.",
+        "Request 1 completed.", "Selected temperature preference: Cool",
+        "Request 2 completed.", "Selected temperature preference: Neutral",
+        "Last published snapshot (through request 2); no active request.",
+        "Selected temperature preference: Neutral",
+        "Request 3 accepted.", "Request 4 accepted.", "Request 5 accepted.",
+        "Request 3 completed.", "Corner Right -> ON",
+        "Request 4 completed.", "Calibration complete (estimated; not acknowledged): 13 commands sent.",
+        "Request 5 completed.", "Target complete (estimated; not acknowledged): 3 commands sent.",
+        "Last published snapshot (through request 5); no active request.",
+        "Brightness: estimated 50% (native 3/6)",
+    ),
+    **{
+        case: (
+            "Lighting worker: unavailable; worker initialization failed.",
+            "Request rejected: lighting worker unavailable.",
+            "Active: none.", "Retained results: 0/4.",
+            "Power: unknown", "Selected temperature preference: Warm",
+        )
+        for case in ("serial-task-create-failed", "serial-mutex-create-failed")
+    },
 }
 
 SERIAL_COUNTS = {
@@ -128,6 +175,12 @@ SERIAL_COUNTS = {
     "serial-overflow": {"serial: Command line too long.": 1, "serial: Enter a two-character command.": 0},
     "serial-faulted": {"serial: Radio unavailable; power-cycle controller and radio.": 3,
                        "===== WAVORA V2 =====": 2},
+    "serial-worker": {
+        **{f"serial: Request {i} accepted.": 1 for i in range(1, 6)},
+        **{f"serial: Request {i} completed.": 1 for i in (1, 3, 4, 5)},
+        "serial: Request 2 failed.": 1, "serial: Request 6 accepted.": 0,
+        "serial: Request rejected: pending queue full.": 1,
+    },
     "serial-lighting": {"serial: Enter a two-character command.": 1,
                         "serial: Invalid lighting request.": 13,
                         "serial: Use an individual device key: r, l, s, or t.": 2,
@@ -264,6 +317,17 @@ TEMPERATURE_CASES = {
 
 
 def main():
+    cases = dict((*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
+                  *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append", choices=cases, help="run only this scenario (repeatable)")
+    parser.add_argument("--sanitizer", choices=("address", "undefined", "address,undefined"))
+    parser.add_argument("--timeout", type=float, default=5, help="per-scenario timeout in seconds (default: 5)")
+    parser.add_argument("--verbose", action="store_true", help="print scenario progress and captured diagnostics")
+    args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be positive and finite")
+
     tests = Path(__file__).resolve().parent
     sketch = tests.parent / "wavora"
     with tempfile.TemporaryDirectory(prefix="wavora-radio-failures-") as directory:
@@ -280,15 +344,30 @@ def main():
         subprocess.run(
             [
                 os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", work, "-I", sketch, "-x", "c++", sketch / "wavora.ino",
+                *([f"-fsanitize={args.sanitizer}", "-fno-sanitize-recover=all"] if args.sanitizer else []),
+                "-I", work, "-I", sketch, "-I", tests / "freertos-mock", "-pthread",
+                "-x", "c++", sketch / "wavora.ino",
                 *sorted(sketch.glob("*.cpp")), tests / "radio_failure_cases.cpp",
                 "-o", executable,
             ],
             check=True,
         )
-        for scenario, messages in (*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
-                                   *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items()):
-            run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=5)
+        failed = False
+        for scenario in args.case or cases:
+            if args.verbose:
+                print(f"RUN {scenario}", flush=True)
+            try:
+                run = subprocess.run([executable, scenario], capture_output=True, text=True, timeout=args.timeout)
+            except subprocess.TimeoutExpired as error:
+                print(f"TIMEOUT {scenario} after {args.timeout:g}s", file=sys.stderr)
+                for stream in ("stdout", "stderr"):
+                    output = (getattr(error, stream) or b"").decode(errors="replace")
+                    print(f"{stream}: {output or '(empty)'}", file=sys.stderr)
+                failed = True
+                continue
+            messages = cases[scenario]
+            if args.verbose and run.stderr:
+                print(run.stderr, file=sys.stderr, end="")
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
             if scenario == "lifecycle" and sum(
@@ -305,7 +384,12 @@ def main():
                 actual = run.stdout.splitlines().count(message)
                 if actual != count:
                     raise SystemExit(f"{scenario}: expected {count} lines for {message!r}, saw {actual}")
-            print(f"PASS {scenario}")
+            print(f"PASS {scenario}", flush=True)
+        if failed:
+            raise SystemExit(1)
+        if args.case:
+            print(f"Selected checks passed: {len(args.case)} scenarios")
+            return
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")
         print(f"Lighting execution checks passed: {len(LIGHTING_CASES)} scenarios")

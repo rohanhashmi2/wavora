@@ -25,6 +25,8 @@ struct FinishedRequest {
   RequestId id;
   RequestState state;
   LightingOutcome outcome;
+  LightingRequest request;
+  TemperaturePreference preference;
 };
 
 // Externally serialized metadata only. In 4A.2, claim work under a scheduler
@@ -40,18 +42,28 @@ class RequestScheduler {
 
   AdmissionResult submit(const LightingRequest& request);
   StartStatus startNext(ScheduledRequest& work);
-  bool finish(RequestId id, const LightingOutcome& outcome);
+  bool finish(RequestId id, const LightingOutcome& outcome,
+              TemperaturePreference preference = TemperaturePreference::Warm);
   RequestState state(RequestId id) const;
   // Copies and removes a terminal result by ID. An absent, pending, or active
   // ID returns false and leaves output unchanged. A consumed ID becomes Unknown.
   bool consume(RequestId id, FinishedRequest& output);
+  bool consumeOldest(FinishedRequest& output);
+
+  struct Status {
+    RequestId activeId;
+    RequestId pending[kPendingCapacity];
+    size_t pendingCount;
+    size_t resultCount;
+  };
+  Status status() const;
 
  private:
   ScheduledRequest pending_[kPendingCapacity]{};
   FinishedRequest results_[kResultCapacity]{};
   RequestId nextId_ = 1;
   RequestId activeId_ = kNoRequest;
-  RequestKind activeKind_ = RequestKind::Invalid;
+  LightingRequest activeRequest_;
   size_t head_ = 0;
   size_t pendingCount_ = 0;
   size_t resultCount_ = 0;

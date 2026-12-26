@@ -27,13 +27,15 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 
 On a board running Wavora, open Serial Monitor at **115200 baud** and select **Newline** (LF) or **Both NL & CR** (CRLF). Send `m` for the menu, `r1` to turn on the right lamp, `l+` to brighten the left lamp, `tt` to cycle the strip temperature, or `a0` to turn all supported lights off. Commands are case-insensitive; a line is not processed until LF arrives. See the [command and recovery guide](docs/radio-recovery.md#serial-input) and the [RF command reference](docs/rf-reference.md#device-registry).
 
-For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can block for several seconds during RF sequences.
+Mutations print `Request <id> accepted.` and later `Request <id> completed.` or `failed`, followed by the detailed result. Four pending requests fit behind the active operation; additional submissions are explicitly rejected when that queue is full. `jobs` reports worker health, active and pending IDs, result capacity, and memory diagnostics. `state` and `temp` read the last published estimates even while the worker is busy.
+
+For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can occupy the worker for several seconds.
 
 Use `set a b 50` for all eligible lamps or `set a t 80 rlt` to adjust only the two corners and strip. Off and unknown-power lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Exclusions do not apply to master `a1`/`a0`, and either corner can still be controlled independently.
 
 Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/architecture.md#fixed-lighting-scenes). Activation may visibly power or calibrate lamps as needed. It uses the current temperature preference, which starts at Warm after restart. The lamps remain independently controllable.
 
-Use `temp` to see the preference, `temp cool` to change it, or `temp neutral rl` to adjust only the two corners now. The preference still applies globally to future scenes. The operation never powers on lamps and restores their previous estimated brightness after changing temperature. It can visibly dim lamps during restoration; wait for the result before sending another command. See the [temperature commands and recovery](docs/radio-recovery.md#temperature-preferences).
+Use `temp` to see the preference, `temp cool` to change it, or `temp neutral rl` to adjust only the two corners now. The preference still applies globally to future scenes. The operation never powers on lamps and restores their previous estimated brightness after changing temperature. It can visibly dim lamps during restoration; wait for its result before deciding what recovery is needed. See the [temperature commands and recovery](docs/radio-recovery.md#temperature-preferences).
 
 ## Run host tests
 
@@ -55,12 +57,12 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial responses. Host integration tests check failure handling, Serial parsing, calibration, targets, scenes, and temperature preference changes with brightness restoration. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial result text. Host integration tests also check async admission, snapshots, FIFO delivery, backpressure, and worker startup failure with mocked FreeRTOS APIs. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
 - [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfTransmitter` drives the CC1101. `LightingPlanner` only calculates plans.
-- `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, a four-entry FIFO, and four retained result slots. The Arduino loop does not use them yet.
+- `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, a four-entry FIFO, and four retained result slots. `LightingWorker` connects them to a dedicated ESP32 task; the Arduino loop submits mutations and reads snapshots.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
 - [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
@@ -70,8 +72,10 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **Milestone 3 is complete.** The 3E.2 temperature controls passed host tests and owner Arduino IDE Verify. The [3E.2 closeout](docs/handoff.md#milestone-3e2-verification-closeout) records the owner-reported functional checks separately from the independent simulated tests. Neither establishes measured RF timing, actual light output, wall-clock duration, or lamp acknowledgment.
 
-**Milestone 4A.1 is complete.** The [verification closeout](docs/handoff.md#milestone-4a1-verification-closeout) records the scheduler's host checks, owner Arduino IDE Verify, and owner-reported regression checks of the existing Serial path. The scheduler is not instantiated in production and has not been tested concurrently on hardware.
+**Milestone 4A.1 is complete.** The [verification closeout](docs/handoff.md#milestone-4a1-verification-closeout) records the scheduler's host checks, owner Arduino IDE Verify, and owner-reported regression checks of the then-synchronous Serial path.
 
-**Next: 4A.2 — ESP32 worker and asynchronous Serial integration.** Serial execution is still synchronous: input may wait in the UART buffer and can be lost if it overflows. Wait for the current result before sending another command. Networking, the local API, persistence, and the web UI are not implemented.
+**Milestones 4A.2 and 4A are complete.** The [4A.2 closeout](docs/handoff.md#milestone-4a2-verification-closeout) records the successful owner Arduino IDE Verify, owner-reported hardware checks and runtime diagnostics, and independent scheduler simulation. Full integration ASan coverage remains outstanding due to a reproduced macOS sanitizer startup deadlock. Lighting requests still execute one at a time; excessive input can overflow the UART independently of the request queue.
+
+**Next: Wi-Fi connectivity.** Networking, the local API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.

@@ -103,7 +103,7 @@ void fifoAndBackpressure() {
   auto work = start(scheduler, 1);
   assert(submit(scheduler, LightingRequest::individual(right, actions[4])) == 5);  // Reuse the wrapped pending slot.
   ScheduledRequest blocked{90, {}};
-  FinishedRequest early{91, RequestState::Unknown, {}};
+  FinishedRequest early{91, RequestState::Unknown, {}, {}, TemperaturePreference::Warm};
   assert(scheduler.startNext(blocked) == StartStatus::Busy && blocked.id == 90);
   assert(!scheduler.consume(1, early) && !scheduler.consume(2, early) && early.id == 91);
   assert(!scheduler.finish(1, {}) && !scheduler.finish(0, {}));

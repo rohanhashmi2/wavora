@@ -25,18 +25,19 @@ StartStatus RequestScheduler::startNext(ScheduledRequest& work) {
   head_ = (head_ + 1) % kPendingCapacity;
   --pendingCount_;
   activeId_ = work.id;
-  activeKind_ = work.request.kind();
+  activeRequest_ = work.request;
   return StartStatus::Started;
 }
 
-bool RequestScheduler::finish(RequestId id, const LightingOutcome& outcome) {
-  if (id == kNoRequest || id != activeId_ || outcome.kind() != activeKind_) return false;
+bool RequestScheduler::finish(RequestId id, const LightingOutcome& outcome, TemperaturePreference preference) {
+  if (id == kNoRequest || id != activeId_ || outcome.kind() != activeRequest_.kind()) return false;
   for (auto& result : results_) {
     if (result.id != kNoRequest) continue;
-    result = {id, outcome.succeeded() ? RequestState::Completed : RequestState::Failed, outcome};
+    result = {id, outcome.succeeded() ? RequestState::Completed : RequestState::Failed,
+              outcome, activeRequest_, preference};
     ++resultCount_;
     activeId_ = kNoRequest;
-    activeKind_ = RequestKind::Invalid;
+    activeRequest_ = {};
     return true;
   }
   return false;
@@ -64,6 +65,22 @@ bool RequestScheduler::consume(RequestId id, FinishedRequest& output) {
     return true;
   }
   return false;
+}
+
+bool RequestScheduler::consumeOldest(FinishedRequest& output) {
+  RequestId oldest = kNoRequest;
+  for (const auto& result : results_) {
+    if (result.id != kNoRequest && (oldest == kNoRequest || result.id < oldest)) oldest = result.id;
+  }
+  return consume(oldest, output);
+}
+
+RequestScheduler::Status RequestScheduler::status() const {
+  Status value{activeId_, {}, pendingCount_, resultCount_};
+  for (size_t i = 0; i < pendingCount_; ++i) {
+    value.pending[i] = pending_[(head_ + i) % kPendingCapacity].id;
+  }
+  return value;
 }
 
 }  // namespace wavora

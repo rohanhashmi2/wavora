@@ -1,12 +1,11 @@
 #include <Arduino.h>
 
-#include "CommandService.h"
-#include "RfTransmitter.h"
+#include "LightingWorker.h"
 #include "SerialLineParser.h"
 
 using namespace wavora;
 
-static CommandService commands;
+static LightingWorker worker;
 static SerialLineParser serialParser;
 static constexpr size_t kSerialBytesPerLoop = 16;
 
@@ -82,10 +81,7 @@ void printMenu() {
 void setup() {
   Serial.begin(115200);
   delay(1500);
-
-  const RadioResult radio = rf::begin();
-  if (radio.outcome != RadioOutcome::Ready) reportRadioError(radio);
-
+  worker.start();
   printMenu();
 }
 
@@ -100,8 +96,20 @@ static void reportLevel(const char* label, uint8_t level, uint8_t levels) {
   }
 }
 
+static void reportSnapshot(const WorkerStatus& status) {
+  const auto lastFinished = static_cast<unsigned long>(status.snapshot.lastFinished);
+  if (status.queue.activeId != kNoRequest) {
+    Serial.printf("Last published snapshot (through request %lu); request %lu in progress.\n",
+                  lastFinished, static_cast<unsigned long>(status.queue.activeId));
+  } else {
+    Serial.printf("Last published snapshot (through request %lu); no active request.\n", lastFinished);
+  }
+}
+
 static void reportState(const wavora::Device& device) {
-  const auto& state = *commands.estimatedState(device.id);
+  const auto status = worker.status();
+  reportSnapshot(status);
+  const auto& state = status.snapshot.devices[static_cast<size_t>(device.id)];
   const char* power = state.power == EstimatedPower::On ? "estimated on"
     : state.power == EstimatedPower::Off ? "estimated off" : "unknown";
   const char* mode = state.mode == EstimatedMode::Normal ? "estimated normal"
@@ -176,16 +184,14 @@ static void reportBatch(const wavora::BatchResult& batch) {
   reportBatchDevices(batch, "Target");
 }
 
-static void reportTemperaturePreference() {
-  const auto preference = commands.temperaturePreference();
+static void reportTemperaturePreference(TemperaturePreference preference) {
   const char* name = preference == TemperaturePreference::Warm ? "Warm"
     : preference == TemperaturePreference::Neutral ? "Neutral" : "Cool";
   Serial.printf("Selected temperature preference: %s (%u%%); not a lamp state.\n",
                 name, static_cast<unsigned int>(preference));
 }
 
-static void handleTemperaturePreference(const wavora::SerialLine& line) {
-  const auto batch = commands.setTemperaturePreference(line.temperature, line.selection);
+static void reportTemperatureResult(const BatchResult& batch, TemperaturePreference preference) {
   switch (batch.status) {
     case BatchStatus::InvalidRequest: Serial.println("Invalid temperature preference request."); break;
     case BatchStatus::NoEligibleDevices: Serial.println("No selected devices estimated on; preference updated only."); break;
@@ -194,7 +200,23 @@ static void handleTemperaturePreference(const wavora::SerialLine& line) {
     case BatchStatus::Interrupted: Serial.println("Temperature request interrupted; lamps may differ from preference."); break;
   }
   reportBatchDevices(batch, "Temperature");
-  reportTemperaturePreference();
+  reportTemperaturePreference(preference);
+}
+
+static void submitRequest(const LightingRequest& request) {
+  const auto admission = worker.submit(request);
+  if (!admission.available) {
+    Serial.println("Request rejected: lighting worker unavailable.");
+    return;
+  }
+  switch (admission.request.status) {
+    case AdmissionStatus::Accepted:
+      Serial.printf("Request %lu accepted.\n", static_cast<unsigned long>(admission.request.id));
+      break;
+    case AdmissionStatus::InvalidRequest: Serial.println("Request rejected: invalid request."); break;
+    case AdmissionStatus::QueueFull: Serial.println("Request rejected: pending queue full."); break;
+    case AdmissionStatus::IdExhausted: Serial.println("Request rejected: request IDs exhausted."); break;
+  }
 }
 
 static void handleLightingRequest(const wavora::SerialLine& line) {
@@ -202,7 +224,7 @@ static void handleLightingRequest(const wavora::SerialLine& line) {
       (line.kind == SerialLineKind::SetBrightness || line.kind == SerialLineKind::SetTemperature)) {
     const auto dimension = line.kind == SerialLineKind::SetBrightness
       ? LightingDimension::Brightness : LightingDimension::Temperature;
-    reportBatch(commands.executeSelectedTargets(line.selection, dimension, line.percent));
+    submitRequest(LightingRequest::selectedTargets(line.selection, dimension, line.percent));
     return;
   }
   const Device* device = findDeviceBySerialKey(line.device);
@@ -215,16 +237,16 @@ static void handleLightingRequest(const wavora::SerialLine& line) {
       reportState(*device);
       break;
     case SerialLineKind::Calibrate:
-      reportExecution("Calibration", commands.calibrate(device->id, CalibrationKind::Full));
+      submitRequest(LightingRequest::calibration(device->id, CalibrationKind::Full));
       break;
     case SerialLineKind::CalibrateBrightness:
-      reportExecution("Brightness calibration", commands.calibrate(device->id, CalibrationKind::BrightnessOnly));
+      submitRequest(LightingRequest::calibration(device->id, CalibrationKind::BrightnessOnly));
       break;
     case SerialLineKind::SetBrightness:
     case SerialLineKind::SetTemperature: {
       const auto dimension = line.kind == SerialLineKind::SetBrightness
         ? LightingDimension::Brightness : LightingDimension::Temperature;
-      reportExecution("Target", commands.executeTarget(device->id, dimension, line.percent));
+      submitRequest(LightingRequest::target(device->id, dimension, line.percent));
       break;
     }
     default:
@@ -232,8 +254,7 @@ static void handleLightingRequest(const wavora::SerialLine& line) {
   }
 }
 
-static void handleScene(wavora::SceneId id) {
-  const auto result = commands.activateScene(id);
+static void reportScene(wavora::SceneId id, const SceneResult& result) {
   if (result.status == SceneStatus::InvalidRequest) {
     Serial.println("Invalid scene request.");
     return;
@@ -253,6 +274,85 @@ static void handleScene(wavora::SceneId id) {
   }
 }
 
+static const char* healthName(WorkerHealth health) {
+  switch (health) {
+    case WorkerHealth::Starting: return "starting";
+    case WorkerHealth::Ready: return "ready";
+    case WorkerHealth::RadioInitFailed: return "running; radio initialization failed";
+    case WorkerHealth::StartFailed: return "unavailable; worker initialization failed";
+    case WorkerHealth::InternalFault: return "unavailable; result publication failed";
+  }
+  return "unknown";
+}
+
+static void reportJobs() {
+  const auto status = worker.status();
+  const auto& queue = status.queue;
+  Serial.printf("Lighting worker: %s.\n", healthName(status.health));
+  if (queue.activeId == kNoRequest) Serial.println("Active: none.");
+  else Serial.printf("Active: %lu.\n", static_cast<unsigned long>(queue.activeId));
+  Serial.printf("Pending: %u/%u%s", static_cast<unsigned int>(queue.pendingCount),
+                static_cast<unsigned int>(RequestScheduler::kPendingCapacity),
+                queue.pendingCount == RequestScheduler::kPendingCapacity ? " (full)" : "");
+  for (size_t i = 0; i < queue.pendingCount; ++i) {
+    Serial.printf(" %lu", static_cast<unsigned long>(queue.pending[i]));
+  }
+  Serial.println(".");
+  Serial.printf("Retained results: %u/%u%s.\n", static_cast<unsigned int>(queue.resultCount),
+                static_cast<unsigned int>(RequestScheduler::kResultCapacity),
+                queue.resultCount == RequestScheduler::kResultCapacity ? " (worker waits for drain)" : "");
+  Serial.printf("Heap free: %lu bytes (before worker: %lu); last sampled worker stack minimum free: %lu bytes%s.\n",
+                static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(status.initialFreeHeap),
+                static_cast<unsigned long>(status.stackHeadroom),
+                status.health == WorkerHealth::Starting || status.health == WorkerHealth::StartFailed
+                  ? " (not sampled)" : "");
+}
+
+static void reportFinished(const FinishedRequest& finished) {
+  Serial.printf("Request %lu %s.\n", static_cast<unsigned long>(finished.id),
+                finished.state == RequestState::Completed ? "completed" : "failed");
+  const auto& outcome = finished.outcome;
+  switch (outcome.kind()) {
+    case RequestKind::Individual: reportCommand(*outcome.individual()); break;
+    case RequestKind::All: {
+      const auto& group = *outcome.group();
+      for (size_t i = 0; i < group.count; ++i) reportCommand(group.devices[i]);
+      for (const auto& device : kDevices) {
+        bool reported = false;
+        for (size_t i = 0; i < group.count; ++i) reported |= group.devices[i].device == &device;
+        if (!reported) Serial.printf("%s: not attempted.\n", device.name);
+      }
+      break;
+    }
+    case RequestKind::Calibration:
+      reportExecution(finished.request.calibrationKind() == CalibrationKind::Full ? "Calibration"
+                      : "Brightness calibration", *outcome.execution());
+      break;
+    case RequestKind::Target: reportExecution("Target", *outcome.execution()); break;
+    case RequestKind::SelectedTargets: reportBatch(*outcome.batch()); break;
+    case RequestKind::Scene: reportScene(finished.request.sceneId(), *outcome.scene()); break;
+    case RequestKind::TemperaturePreference: reportTemperatureResult(*outcome.batch(), finished.preference); break;
+    case RequestKind::Invalid: break;
+  }
+}
+
+static void serviceWorkerOutput() {
+  static auto lastHealth = WorkerHealth::Starting;
+  const auto status = worker.status();
+  if (status.health != lastHealth) {
+    if (status.health == WorkerHealth::RadioInitFailed) reportRadioError(status.radioInit);
+    if (status.health == WorkerHealth::StartFailed || status.health == WorkerHealth::InternalFault) {
+      Serial.printf("Lighting worker: %s.\n", healthName(status.health));
+    }
+    lastHealth = status.health;
+  }
+  FinishedRequest finished{};
+  // Limit output work per pass, even if the worker refills results immediately.
+  for (size_t i = 0; i < RequestScheduler::kResultCapacity && worker.consumeNext(finished); ++i) {
+    reportFinished(finished);
+  }
+}
+
 static void handleSerialLine(const SerialLine& line) {
   switch (line.kind) {
     case SerialLineKind::Pending:
@@ -261,13 +361,19 @@ static void handleSerialLine(const SerialLine& line) {
       printMenu();
       return;
     case SerialLineKind::Scene:
-      handleScene(line.scene);
+      submitRequest(LightingRequest::scene(line.scene));
       return;
-    case SerialLineKind::QueryTemperaturePreference:
-      reportTemperaturePreference();
+    case SerialLineKind::QueryTemperaturePreference: {
+      const auto status = worker.status();
+      reportSnapshot(status);
+      reportTemperaturePreference(status.snapshot.preference);
+      return;
+    }
+    case SerialLineKind::Jobs:
+      reportJobs();
       return;
     case SerialLineKind::SetTemperaturePreference:
-      handleTemperaturePreference(line);
+      submitRequest(LightingRequest::temperature(line.temperature, line.selection));
       return;
     case SerialLineKind::InvalidLength:
       Serial.println("Enter a two-character command.");
@@ -298,7 +404,7 @@ static void handleSerialLine(const SerialLine& line) {
     return;
   }
   if (line.device == 'a') {
-    commands.executeAll(action, reportCommand);
+    submitRequest(LightingRequest::all(action));
     return;
   }
   const Device* light = findDeviceBySerialKey(line.device);
@@ -306,11 +412,11 @@ static void handleSerialLine(const SerialLine& line) {
     Serial.println("Unknown device.");
     return;
   }
-  reportCommand(commands.execute(light->id, action));
-  delay(10);
+  submitRequest(LightingRequest::individual(light->id, action));
 }
 
 void loop() {
+  serviceWorkerOutput();
   for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {
     if (!Serial.available()) {
       delay(10);

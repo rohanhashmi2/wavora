@@ -1,6 +1,7 @@
 #include <cassert>
 #include <initializer_list>
 #include <vector>
+#include <freertos/FreeRTOS.h>
 
 #include "RadioLib.h"
 #include "SPI.h"
@@ -9,6 +10,7 @@
 
 MockSerial Serial;
 MockSPI SPI;
+MockESP ESP;
 void setup();
 void loop();
 
@@ -31,8 +33,26 @@ unsigned int highs = 0;
 unsigned int lightingDelays = 0;
 unsigned int frameBitsSeen = 24;
 uint32_t frameWord = 0;
+void (*duringSend)() = nullptr;
 std::vector<uint32_t> words;
 std::vector<CommandResult> reports;
+
+void boot() {
+  setup();
+  mock_rtos::task().pump();
+}
+
+void stepSerial() {
+  loop();
+  mock_rtos::task().pump();
+  // Drain as a separate Serial pass without advancing any buffered input.
+  std::string pending;
+  pending.swap(Serial.input);
+  loop();
+  pending.swap(Serial.input);
+}
+
+#define loop stepSerial
 
 void expect(const std::vector<Step>& steps) {
   assert(consumed == expected.size());
@@ -65,7 +85,7 @@ void expectSequence(unsigned int successful, RadioOutcome failure = RadioOutcome
 
 void start() {
   expect({{Call::Begin, 0}, {Call::Ook, 0}, {Call::Power, 0}, {Call::Standby, 0}});
-  setup();
+  boot();
   expect({});
   assert(gpioMode == INPUT && highs == 0);
 }
@@ -109,7 +129,7 @@ void initFailure(const std::string& scenario) {
             {Call::Standby, code}, {Call::Standby, 0}});
   }
   const unsigned int inputCallsBefore = inputModeCalls;
-  setup();
+  boot();
   expect({});
   assert(inputModeCalls == inputCallsBefore + 1 && gpioMode == INPUT);
   const auto blocked = rf::begin();  // A second begin must not touch the faulted radio.
@@ -398,7 +418,7 @@ void serialOverflow() {
 
 void serialFaulted() {
   expect({{Call::Begin, -10}});
-  setup();
+  boot();
   expect({});
   Serial.input = " r1\r\n M \n t1\n";
   loop();
@@ -407,6 +427,7 @@ void serialFaulted() {
   assert(Serial.input == " t1\n");
   loop();
   assert(Serial.input.empty() && highs == 0);
+  serial("jobs");
 }
 
 void powerOn(CommandService& service, DeviceId id) {
@@ -1154,6 +1175,73 @@ void serialTemperature() {
   serial("temp");
 }
 
+#undef loop
+
+void rawSerial(const char* line) {
+  Serial.input = std::string(line) + '\n';
+  loop();
+  assert(Serial.input.empty());
+}
+
+void serialWorker() {
+  std::vector<Step> steps;
+  for (int i = 0; i < 5; ++i) {
+    steps.insert(steps.end(), {{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0},
+                              {Call::Standby, i == 1 ? -30 : 0}});
+    if (i == 1) steps.push_back({Call::Standby, 0});
+  }
+  expect(steps);
+  duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
+  rawSerial("r1");
+  assert(consumed == 0);
+  mock_rtos::task().pump();
+  assert(consumed == 3 && words.empty());
+  rawSerial("state r");
+  rawSerial("temp");
+  for (const char* command : {"l1", "s1", "t1", "r0", "t0", "JOBS", "jobs extra"}) rawSerial(command);
+  assert(consumed == 3 && words.empty());
+  mock_rtos::task().pump();
+  // Four unconsumed results prevent starting the fifth job.
+  assert(words.size() == 4 && consumed + 4 == expected.size());
+  rawSerial("state r");
+  mock_rtos::task().pump();
+  assert(words.size() == 5 && consumed == expected.size());
+  rawSerial("state r");
+  rawSerial("jobs");
+  rawSerial("jobs");
+  assert((words == std::vector<uint32_t>{0x98CA41, 0x9E0C41, 0x08C541, 0xBE5C01, 0x98CA1A}));
+}
+
+void serialResultContext() {
+  rawSerial("temp cool");
+  rawSerial("temp neutral");
+  mock_rtos::task().pump();
+  rawSerial("temp");  // Both results drain here, then the current snapshot.
+  assert(words.empty());
+
+  // Neither calibration nor targeting would be ready at admission. Earlier
+  // FIFO jobs make them ready by the time they are executed.
+  expectSequence(17);
+  rawSerial("r1");
+  rawSerial("cal r");
+  rawSerial("set r b 50");
+  assert(words.empty());
+  mock_rtos::task().pump();
+  rawSerial("state r");
+  assert(words.size() == 17);
+}
+
+void serialWorkerUnavailable(bool failMutex) {
+  mock_rtos::task().failCreate = !failMutex;
+  mock_rtos::task().failMutex = failMutex;
+  boot();
+  rawSerial("r1");
+  rawSerial("jobs");
+  rawSerial("state r");
+  rawSerial("temp");
+  assert(words.empty());
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -1163,6 +1251,11 @@ int radioCall(RadioCall call) {
   if (call == Call::DirectTx && code == 0) {
     frameBitsSeen = 0;
     frameWord = 0;
+    if (duringSend != nullptr) {
+      const auto hook = duringSend;
+      duringSend = nullptr;
+      hook();
+    }
   }
   return code;
 }
@@ -1202,9 +1295,15 @@ int main(int argc, char** argv) {
     radioLifecycle();
   } else if (scenario == "serial-faulted") {
     serialFaulted();
+  } else if (scenario == "serial-task-create-failed" || scenario == "serial-mutex-create-failed") {
+    serialWorkerUnavailable(scenario == "serial-mutex-create-failed");
   } else {
     start();
-    if (scenario == "pre-cleanup-fault" || scenario == "final-cleanup-fault") {
+    if (scenario == "serial-worker") {
+      serialWorker();
+    } else if (scenario == "serial-result-context") {
+      serialResultContext();
+    } else if (scenario == "pre-cleanup-fault" || scenario == "final-cleanup-fault") {
       cleanupFault(scenario == "final-cleanup-fault");
     } else if (scenario.find("pre-") == 0) {
       preEmissionFailure(scenario);

@@ -26,6 +26,8 @@ class LightingRequest {
   static LightingRequest temperature(TemperaturePreference preference, DeviceSelection selection);
 
   RequestKind kind() const { return kind_; }
+  SceneId sceneId() const { return scene_; }
+  CalibrationKind calibrationKind() const { return calibration_; }
   bool valid() const;
 
  private:

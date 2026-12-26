@@ -63,6 +63,8 @@ struct MockSerial {
   }
 };
 extern MockSerial Serial;
+struct MockESP { uint32_t getFreeHeap() const { return 100000; } };
+extern MockESP ESP;
 """
 
 SPI = r"""
@@ -106,9 +108,13 @@ struct CC1101 {
 DRIVER = r"""
 #include <cassert>
 #include "SPI.h"
+#ifdef ASYNC_SKETCH
+#include <freertos/FreeRTOS.h>
+#endif
 
 MockSerial Serial;
 MockSPI SPI;
+MockESP ESP;
 void setup();
 void loop();
 
@@ -117,10 +123,18 @@ void run(const std::string& input) {
   Serial.input = input + '\n';
   loop();
   assert(Serial.input.empty());
+#ifdef ASYNC_SKETCH
+  mock_rtos::task().pump();
+  std::puts("drain:");
+  loop();
+#endif
 }
 
 int main() {
   setup();
+#ifdef ASYNC_SKETCH
+  mock_rtos::task().pump();
+#endif
   loop();
   for (const char* input : {" M ", "", "r", "r11", "rz", "x1", "xz", " R+ \r"}) {
     run(input);
@@ -157,7 +171,9 @@ def main():
             subprocess.run(
                 [
                     os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                    "-I", work, "-x", "c++", sketch, *modules, work / "driver.cpp",
+                    "-I", work, "-I", firmware / "tests/freertos-mock", "-pthread",
+                    *(["-DASYNC_SKETCH"] if modules else []),
+                    "-x", "c++", sketch, *modules, work / "driver.cpp",
                     "-o", executable,
                 ],
                 check=True,
@@ -170,10 +186,41 @@ def main():
         markers = reference.count("read delimiter 10")
         if markers != sum(line.startswith("input: ") for line in reference):
             raise SystemExit("Expected one legacy readStringUntil marker per input line")
-        reference = [line for line in reference if line != "read delimiter 10"]
-        for line, (before, after) in enumerate(itertools.zip_longest(reference, actual), 1):
+        def block_traces(lines, legacy):
+            # Compare input boundaries, all RF/board events, and exact ordered
+            # Serial text. Async completion moves only the report placement.
+            events, reports, header = [], [], "startup:"
+            draining = False
+            for line in [*lines, "input: END"]:
+                if line.startswith("input: "):
+                    if legacy and header != "startup:" and header[7:8].lower() != "a":
+                        # The legacy loop sleeps after a valid individual send.
+                        # This is separate from the RF guard inside sendCommand.
+                        if any(" | 0x" in report for report in reports):
+                            if events.pop() != "ms 10":
+                                raise AssertionError("Missing legacy post-command Serial delay")
+                    yield header, events, reports
+                    events, reports, header = [], [], line
+                    draining = False
+                elif line == "read delimiter 10":
+                    continue
+                elif line == "drain:":
+                    draining = True
+                elif draining and line == "ms 10":
+                    # The extra host-only empty polling pass drains completions.
+                    continue
+                elif line.startswith("serial: Request ") and not legacy:
+                    continue
+                elif line.startswith(("baud ", "ms ", "us ", "write ", "mode ", "radio ", "spi ", "module ")):
+                    events.append(line)
+                else:
+                    reports.append(line)
+
+        for line, (before, after) in enumerate(itertools.zip_longest(
+            block_traces(reference, True), block_traces(actual, False)
+        ), 1):
             if before != after:
-                raise SystemExit(f"Trace mismatch at line {line}: legacy={before!r}, modular={after!r}")
+                raise SystemExit(f"Trace mismatch in block {line}: legacy={before!r}, modular={after!r}")
 
         if sum(line == "radio tx" for line in actual) != 90:
             raise SystemExit("Unexpected number of mock radio transmissions")
