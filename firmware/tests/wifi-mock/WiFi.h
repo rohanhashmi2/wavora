@@ -10,15 +10,21 @@ enum wl_status_t { WL_STOPPED, WL_DISCONNECTED, WL_IDLE_STATUS, WL_NO_SSID_AVAIL
 
 struct FakeStation {
   bool ready = false;
+  bool associated = false;
+  bool ipv4 = false;
+  bool attemptStarted = false;
   bool connectOk = true;
   unsigned connectCalls = 0;
 
   bool started() const { return ready; }
+  bool connected() const { return associated; }
+  bool hasIP() const { return ipv4; }
   bool connect(const char* ssid, const char* password) {
-    assert(ready);
+    assert(ready && !associated && !attemptStarted);
     assert(std::strcmp(ssid, "wavora-host-test-network") == 0);
     assert(std::strcmp(password, "mock-passphrase-only") == 0);
     ++connectCalls;
+    attemptStarted = connectOk;
     return connectOk;
   }
 };
@@ -30,6 +36,7 @@ struct FakeWiFi {
   bool autoReconnect = true;
   bool startOk = true;
   bool stopOk = true;
+  bool active = false;
   unsigned starts = 0;
   unsigned stops = 0;
   uint8_t ip[4]{192, 0, 2, 10};  // Documentation-only address.
@@ -44,11 +51,17 @@ struct FakeWiFi {
   }
   bool mode(wifi_mode_t mode) {
     if (mode == WIFI_STA) {
-      assert(!storagePersistent && !autoReconnect);
+      assert(!storagePersistent && !autoReconnect && !active);
       ++starts;
+      active = startOk;
       return startOk;
     }
     ++stops;
+    if (stopOk) {
+      active = false;
+      STA.ready = STA.associated = STA.ipv4 = STA.attemptStarted = false;
+      link = WL_STOPPED;
+    }
     return stopOk;
   }
   wl_status_t status() const { return link; }

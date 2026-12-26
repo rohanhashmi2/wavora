@@ -335,10 +335,18 @@ static void reportNetwork() {
     if (status.rssi != 0) Serial.printf("Signal: %ld dBm\n", static_cast<long>(status.rssi));
     else Serial.println("Signal: unavailable.");
   }
-  if (status.shutdownFailed) Serial.println("Wi-Fi station shutdown failed.");
+  if (status.shutdownFailed) Serial.println("Wi-Fi station shutdown failed; automatic retries halted.");
+  Serial.printf("Wi-Fi retry count: %lu.\n", static_cast<unsigned long>(status.retryCount));
+  if (status.retryScheduled) {
+    Serial.printf("Next Wi-Fi retry: %lu ms.\n", static_cast<unsigned long>(status.retryInMs));
+  } else {
+    Serial.println("Next Wi-Fi retry: not scheduled.");
+  }
   if (status.state != WifiState::Disabled) {
     Serial.printf("Heap free: %lu bytes (before Wi-Fi: %lu).\n", static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(status.heapBeforeStart));
+  } else {
+    Serial.printf("Heap free: %lu bytes.\n", static_cast<unsigned long>(ESP.getFreeHeap()));
   }
 }
 

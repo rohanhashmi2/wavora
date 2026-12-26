@@ -317,9 +317,11 @@ TEMPERATURE_CASES = {
 
 
 NETWORK_DISABLED = {
-    "net-disabled": ("Wi-Fi: disabled", "Invalid lighting request.", "Command line too long.",
+    "net-disabled": ("Wi-Fi: disabled", "Wi-Fi retry count: 0.", "Next Wi-Fi retry: not scheduled.",
+                     "Heap free:", "Invalid lighting request.", "Command line too long.",
                      "Corner Right -> ON | 0x98CA41"),
 }
+NETWORK_INCOMPLETE = {"net-incomplete": NETWORK_DISABLED["net-disabled"]}
 NETWORK_CONFIGURED = {
     "net-connected": (
         "Wi-Fi: starting station.", "Wi-Fi: connecting.", "Request 1 accepted.", "Wi-Fi: connecting.",
@@ -327,17 +329,32 @@ NETWORK_CONFIGURED = {
         "Selected temperature preference: Warm", "Request 1 completed.", "Corner Right -> ON | 0x98CA41",
         "Power: estimated on", "Wi-Fi: connected.", "Local IPv4: 192.0.2.10",
         "Signal: -47 dBm", "Wi-Fi: connected.", "Signal: unavailable.", "Wi-Fi: disconnected.",
+        "Next Wi-Fi retry: 2000 ms.", "Next Wi-Fi retry: 1 ms.", "Wi-Fi: starting station.",
+        "Wi-Fi retry count: 1.", "Wi-Fi: connecting.", "Wi-Fi: connected.", "Wi-Fi retry count: 0.",
+        "Active: 2.", "Power: estimated on", "Corner Left -> ON | 0x9E0C41",
     ),
     "net-timeout": ("Wi-Fi: starting station.", "Wi-Fi: connecting.", "Wi-Fi: connecting.",
-                    "Wi-Fi: connection timed out.", "Corner Right -> ON | 0x98CA41"),
+                    "Wi-Fi: connection timed out.", "Next Wi-Fi retry: 2000 ms.",
+                    "Corner Right -> ON | 0x98CA41", "Next Wi-Fi retry: 1 ms.",
+                    "Wi-Fi: starting station.", "Wi-Fi retry count: 1.", "Wi-Fi: connected.",
+                    "Wi-Fi retry count: 0."),
     "net-station-timeout": ("Wi-Fi: starting station.", "Wi-Fi: starting station.",
-                            "Wi-Fi: connection timed out.", "Corner Right -> ON | 0x98CA41"),
-    "net-mode-failed": ("Wi-Fi: connection failed.", "Wi-Fi station shutdown failed.",
+                            "Wi-Fi: connection timed out.", "Corner Right -> ON | 0x98CA41",
+                            "Next Wi-Fi retry: 1 ms.", "Wi-Fi: starting station.", "Wi-Fi: connected."),
+    "net-mode-failed": ("Wi-Fi: connection failed.", "Next Wi-Fi retry: 2000 ms.",
                         "Corner Right -> ON | 0x98CA41"),
     "net-connect-failed": ("Wi-Fi: starting station.", "Wi-Fi: connection failed.",
                            "Corner Right -> ON | 0x98CA41"),
     "net-auth-failed": ("Wi-Fi: starting station.", "Wi-Fi: connecting.",
                         "Wi-Fi: connection failed.", "Corner Right -> ON | 0x98CA41"),
+    "net-backoff": (*[f"Next Wi-Fi retry: {delay} ms." for delay in
+                     (2000, 4000, 8000, 16000, 32000, 60000, 60000)],
+                    "Wi-Fi retry count: 7.", "Wi-Fi: connected.", "Wi-Fi retry count: 0.",
+                    "Wi-Fi: disconnected.", "Next Wi-Fi retry: 2000 ms.", "Next Wi-Fi retry: 1 ms.",
+                    "Wi-Fi: starting station.", "Wi-Fi retry count: 1."),
+    "net-shutdown-failed": ("Wi-Fi: connection timed out.",
+                            "Wi-Fi station shutdown failed; automatic retries halted.",
+                            "Next Wi-Fi retry: not scheduled.", "Corner Right -> ON | 0x98CA41"),
 }
 TEST_SSID = "wavora-host-test-network"
 TEST_PASSWORD = "mock-passphrase-only"
@@ -348,9 +365,12 @@ def main():
                   *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items(),
                   *NETWORK_DISABLED.items()))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", action="append", choices=[*cases, *NETWORK_CONFIGURED],
+    parser.add_argument("--case", action="append", choices=[*cases, *NETWORK_CONFIGURED, *NETWORK_INCOMPLETE],
                         help="run only this scenario (repeatable)")
-    parser.add_argument("--mock-wifi", action="store_true", help="run configured network cases with mock credentials")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--mock-wifi", action="store_true", help="run configured network cases with mock credentials")
+    network.add_argument("--mock-wifi-incomplete", choices=("ssid", "password"),
+                         help="test a mock configuration with the specified field empty")
     parser.add_argument("--sanitizer", choices=("address", "undefined", "address,undefined"))
     parser.add_argument("--timeout", type=float, default=5, help="per-scenario timeout in seconds (default: 5)")
     parser.add_argument("--verbose", action="store_true", help="print scenario progress and captured diagnostics")
@@ -359,17 +379,22 @@ def main():
         parser.error("--timeout must be positive and finite")
     if args.mock_wifi:
         cases = NETWORK_CONFIGURED
+    elif args.mock_wifi_incomplete:
+        cases = NETWORK_INCOMPLETE
     if args.case and any(case not in cases for case in args.case):
-        parser.error("configured network cases require --mock-wifi; other cases require the default build")
+        parser.error("selected cases do not match the requested Wi-Fi build")
+    mock_wifi = args.mock_wifi or args.mock_wifi_incomplete
 
     tests = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="wavora-radio-failures-") as directory:
         work = Path(directory)
         sketch = work / "wavora"
         copy_sketch(tests.parent / "wavora", sketch)
-        if args.mock_wifi:
+        if mock_wifi:
+            ssid = "" if args.mock_wifi_incomplete == "ssid" else TEST_SSID
+            password = "" if args.mock_wifi_incomplete == "password" else TEST_PASSWORD
             (sketch / "arduino_secrets.h").write_text(
-                f'#define SECRET_SSID "{TEST_SSID}"\n#define SECRET_PASS "{TEST_PASSWORD}"\n', encoding="utf-8"
+                f'#define SECRET_SSID "{ssid}"\n#define SECRET_PASS "{password}"\n', encoding="utf-8"
             )
         for name, source in (
             ("parity_arduino.h", ARDUINO),
@@ -385,7 +410,8 @@ def main():
                 os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 *([f"-fsanitize={args.sanitizer}", "-fno-sanitize-recover=all"] if args.sanitizer else []),
                 "-I", work, "-I", sketch, "-I", tests / "freertos-mock", "-pthread",
-                *(["-DWAVORA_TEST_WIFI", "-I", tests / "wifi-mock"] if args.mock_wifi else []),
+                *(["-DWAVORA_TEST_WIFI", "-I", tests / "wifi-mock"] if mock_wifi else []),
+                *(["-DWAVORA_TEST_WIFI_INCOMPLETE"] if args.mock_wifi_incomplete else []),
                 "-x", "c++", sketch / "wavora.ino",
                 *sorted(sketch.glob("*.cpp")), tests / "radio_failure_cases.cpp",
                 "-o", executable,
@@ -410,8 +436,8 @@ def main():
                 print(run.stderr, file=sys.stderr, end="")
             if run.returncode:
                 raise SystemExit(f"{scenario}: exit {run.returncode}\n{run.stdout}\n{run.stderr}")
-            if args.mock_wifi and any(secret in run.stdout or secret in run.stderr
-                                      for secret in (TEST_SSID, TEST_PASSWORD)):
+            if mock_wifi and any(secret in run.stdout or secret in run.stderr
+                                 for secret in (TEST_SSID, TEST_PASSWORD)):
                 raise SystemExit(f"{scenario}: network credentials appeared in output")
             if scenario == "lifecycle" and sum(
                 line.startswith("spi ") for line in run.stdout.splitlines()
@@ -435,6 +461,9 @@ def main():
             return
         if args.mock_wifi:
             print(f"Configured Wi-Fi checks passed: {len(cases)} scenarios")
+            return
+        if args.mock_wifi_incomplete:
+            print(f"Incomplete Wi-Fi check passed (empty {args.mock_wifi_incomplete})")
             return
         print(f"Radio failure checks passed: {len(CASES)} scenarios")
         print(f"Serial input checks passed: {len(SERIAL_CASES)} scenarios")

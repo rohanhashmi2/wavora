@@ -37,7 +37,7 @@ On a board running Wavora, open Serial Monitor at **115200 baud** and select **N
 
 Mutations print `Request <id> accepted.` and later `Request <id> completed.` or `failed`, followed by the detailed result. Four pending requests fit behind the active operation; additional submissions are explicitly rejected when that queue is full. `jobs` reports worker health, active and pending IDs, result capacity, and memory diagnostics. `state` and `temp` read the last published estimates even while the worker is busy.
 
-`net` reports Wi-Fi status, local IPv4 and signal when available, and free heap before Wi-Fi startup and at query time. The startup attempt has a 15-second deadline. Wavora does not retry or reconnect automatically; restart to request another attempt. The installed core can make one internal retry on its first disconnect.
+`net` reports Wi-Fi status, retry count, time until the next retry, local IPv4 and signal when available, and free heap. Each attempt has a 15-second deadline. After failure, timeout, or link loss, Wavora retries after 2, 4, 8, 16, 32, then 60 seconds between attempts. Successful IPv4 acquisition resets the count and backoff. If Wi-Fi cannot be shut down safely, automatic retries halt; Serial lighting remains available. The installed core can make one internal retry on its first disconnect.
 
 For individual testing, `state r` reports estimates, `cal r` calibrates warmest temperature then minimum brightness, and `cal r b` calibrates brightness without changing temperature intentionally. `set r t 80` and `set r b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can occupy the worker for several seconds.
 
@@ -55,6 +55,8 @@ Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP3
 python3 firmware/tests/verify_legacy_parity.py
 python3 firmware/tests/verify_radio_failures.py
 python3 firmware/tests/verify_radio_failures.py --mock-wifi
+python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete ssid
+python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete password
 python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
 python3 firmware/tests/verify_request_scheduler.py
@@ -89,6 +91,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **Milestone 4B.1 is complete.** The owner verified both Wi-Fi build configurations in Arduino IDE and reported that Serial lighting continued to work without Wi-Fi, while connecting, while connected, and after link loss. The [4B.1 closeout](docs/handoff.md#milestone-4b1-verification-closeout) records the functional checks, sampled resource measurements, and independent simulation separately. On-air RF timing and long-duration reliability were not measured.
 
-**Next: 4B.2 — automatic Wi-Fi reconnection and recovery.** HTTP, the local API, mDNS, persistence, and the web UI are not implemented.
+**Milestone 4B.2 is complete for the tested scope.** The owner verified the configured build in Arduino IDE and reported recovery from a router outage without resetting the ESP32. The [4B.2 closeout](docs/handoff.md#milestone-4b2-verification-closeout) records the hardware checks, sampled memory, independent simulation, and deferred integration checks.
+
+**Next: 4B.3 — local network discovery via mDNS.** mDNS, HTTP, the local API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.

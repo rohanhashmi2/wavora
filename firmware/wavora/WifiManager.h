@@ -11,6 +11,9 @@ struct WifiStatus {
   uint8_t ip[4]{};
   int32_t rssi = 0;  // Core returns zero when unavailable.
   uint32_t heapBeforeStart = 0;
+  uint32_t retryCount = 0;  // Retries started since boot or last IPv4 acquisition.
+  uint32_t retryInMs = 0;
+  bool retryScheduled = false;
   bool shutdownFailed = false;
 };
 
@@ -21,12 +24,13 @@ class WifiManager {
   WifiStatus status() const;
 
  private:
+  void startAttempt();
   void stop(WifiState reason);
 
   WifiState state_ = WifiState::Disabled;
-  uint32_t startedAt_ = 0;
+  uint32_t phaseStartedAt_ = 0;
   uint32_t heapBeforeStart_ = 0;
-  bool attempted_ = false;
+  uint32_t retryCount_ = 0;
   bool shutdownFailed_ = false;
 };
 
