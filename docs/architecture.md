@@ -5,7 +5,7 @@ Wavora will be a standalone application hosted by the existing ESP32/CC1101 cont
 ## Standalone runtime
 - Build the frontend with React, Vite, strict TypeScript, and Tailwind. The ESP32 serves the compiled static assets and an embedded C++ REST API from the same origin. The browser uses relative API URLs; no reverse proxy, separate server, or cross-origin setup is required.
 - Use LittleFS as the proposed web asset storage and ESP32 NVS (via Preferences) for small persistent configuration. USB is the initial firmware update path; OTA is not part of this phase.
-- Use `wavora.local` on the local network via mDNS, with the ESP32's LAN IP as a fallback where mDNS is unavailable. A phone or computer can open the web UI in a browser, but no laptop, Node.js or Next.js server, cloud, database, or additional hardware is required at runtime. Development machines are for building and USB updates only.
+- Use `wavora.local` on the local network via mDNS. The ESP32's LAN IP remains a diagnostic fallback; HTTPS by IP requires a matching certificate identity. A phone or computer can open the future web UI in a browser, with no separate application server, cloud, or database at runtime. Development machines are for building, USB updates and owner provisioning.
 
 ## Target repository
 ```text
@@ -171,6 +171,12 @@ The future web interface and REST API must require username/password authenticat
 
 The configured 4B.3 build leaves **278,329 bytes** in the application partition, and the owner sampled **218,100 bytes** of connected free heap without HTTP or TLS. That gives 4C a baseline, but neither number establishes HTTPS feasibility: the API and UI also need flash, and TLS handshakes need peak heap that the idle samples did not measure. These are 4C requirements, not implemented behavior.
 
+## Milestone 4C.0 — Web application assessment
+
+The [4C.0 assessment](web-architecture.md) records the installed flash layout, expected asset budget, HTTP server comparison, open security decisions, and the proposed `/api/v1` contract. Keep the default partition layout for the probe. Serve the existing React/Vite design from the device and keep all lighting operations on the existing worker. Track HTTP requests in flight separately from terminal history; evict the oldest terminal result under pressure so history cannot block lighting. Serial must not consume HTTP results. Explicitly budget URI registrations: the proposed API alone exceeds the SDK default of eight handlers.
+
+The assessment is complete; no HTTP or security implementation started. Next proposed slice is 4C.1, an isolated resource probe using synthetic application data and disposable test TLS identity, with no network lighting admission. Owner-run LAN checks may use the existing ignored Wi-Fi configuration. Do not finalize transport, production certificate provisioning, partition changes, or resource acceptance thresholds until after the measurements and owner approval. Network lighting mutations remain disabled until the owner approves the security model.
+
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. Future HTTP callers should use the same bounded request path as Serial once it is connected. Never blindly repeat a relative adjustment.
@@ -183,7 +189,7 @@ The configured 4B.3 build leaves **278,329 bytes** in the application partition,
 3. **Lighting control — complete:** 3A (capabilities and estimates), 3B (normalized planning), 3C (individual calibration and execution), 3D (selected-device targets), 3E.1 (fixed lighting scenes), and 3E.2 (independent temperature switching). The [3E.2 closeout](handoff.md#milestone-3e2-verification-closeout) records host regressions, owner IDE Verify, owner-reported functional checks, and independent simulated tests. Those checks do not establish measured RF timing, actual light output, wall-clock duration, or lamp acknowledgment.
 4. **4A — request scheduling and execution isolation — complete.** 4A.1 delivered typed requests and bounded scheduling; 4A.2 integrated the ESP32 worker and asynchronous Serial. The [4A.2 closeout](handoff.md#milestone-4a2-verification-closeout) records owner Verify, reported functional checks, sampled runtime metrics, and independent scheduler simulation. Full integration ASan coverage remains open. UI mock work remains planned.
 5. **4B — Wi-Fi and local discovery — complete for the tested scope.** See the closeouts for [4B.1 connectivity](handoff.md#milestone-4b1-verification-closeout), [4B.2 reconnection](handoff.md#milestone-4b2-verification-closeout), and [4B.3 mDNS discovery](handoff.md#milestone-4b3-verification-closeout). Deferred physical checks carry forward to integration testing.
-6. **Next: 4C — authenticated local HTTP/REST API.** Define the trusted LAN security model and evaluate HTTPS before enabling network lighting mutations. Carry forward endpoint integration, state mapping, mixed/unknown states, night-mode behavior, tests, and owner acceptance.
+6. **4C — authenticated local HTTP/REST API.** [4C.0 assessment](web-architecture.md) complete; **next proposed: 4C.1 resource probe**. Carry forward trusted LAN approval, HTTPS verification, endpoint and UI integration, and owner acceptance.
 7. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.
 
 No custom scenes, automatic device learning, schedules, physical remote or PCB design for initial release. Do not create advanced features just because they appear in a roadmap.
