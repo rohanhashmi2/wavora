@@ -318,7 +318,7 @@ TEMPERATURE_CASES = {
 
 NETWORK_DISABLED = {
     "net-disabled": ("Wi-Fi: disabled", "Wi-Fi retry count: 0.", "Next Wi-Fi retry: not scheduled.",
-                     "mDNS: wavora.local — inactive.", "Heap free:", "Invalid lighting request.", "Command line too long.",
+                     "mDNS: wavora.local — inactive.", "HTTP: disabled.", "Heap free:", "Invalid lighting request.", "Command line too long.",
                      "Corner Right -> ON | 0x98CA41"),
 }
 NETWORK_INCOMPLETE = {"net-incomplete": NETWORK_DISABLED["net-disabled"]}

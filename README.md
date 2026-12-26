@@ -53,11 +53,11 @@ On configured firmware, `net` also reports discovery for `wavora.local`: **inact
 
 On a Mac on the same local network, run `dns-sd -G v4 wavora.local`. Compare the returned address with `net`; press **Ctrl-C** to stop the continuing lookup. A locally registered name is not proof another device can resolve it. Client isolation, blocked multicast, and duplicate hostnames can prevent reliable resolution. Use one Wavora per multicast domain for this milestone; there is no application-level collision detection or renaming.
 
-Do not expect `wavora.local` to load a page in a browser: firmware does not start an HTTP server or advertise an HTTP service. Use USB Serial for lighting control.
+On 4C.2A firmware with a usable station IPv4, open `http://wavora.local/` on the owner's trusted LAN. The server exposes only a locked setup notice, not a login form or controls; it does not advertise an HTTP service record. `net` also reports HTTP listener status. If mDNS is unavailable, the numeric address is useful for diagnostics, but HTTP requests must still use `wavora.local` as the Host. See the [owner test plan](docs/handoff.md#owner-hardware-test-plan-for-4c2a). Use USB Serial for lighting control.
 
 ## Run host tests
 
-Install Python 3 and a C++ compiler with C++11 support. No Arduino tooling, ESP32, or CC1101 is needed for these tests. Run from the repository root:
+Use Python 3 and a C++ compiler with C++11 support (C++14 for the HTTP adapter tests). No Arduino tooling, ESP32, or CC1101 is needed for these tests. Run from the repository root:
 
 ```sh
 python3 firmware/tests/verify_legacy_parity.py
@@ -70,6 +70,7 @@ python3 firmware/tests/verify_radio_failures.py --mock-wifi-incomplete missing-p
 python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
 python3 firmware/tests/verify_request_scheduler.py
+python3 firmware/tests/verify_http_server.py
 ```
 
 The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun the test commands:
@@ -107,6 +108,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **4C.0 and 4C.1 are complete for the tested scope.** The [web architecture](docs/web-architecture.md) and [probe closeout](docs/handoff.md#milestone-4c1-verification-closeout) record the owner’s real-radio HTTP and HTTPS measurements. Wavora V1 will use ESP-IDF HTTP at `http://wavora.local`, retain the existing partition layout, and leave HTTPS as an optional future enhancement. HTTP does not encrypt credentials or sessions. Deployment is limited to the owner’s trusted LAN, with no port forwarding or public internet access.
 
-**Next: 4C.2 — authentication and administrator foundation.** The future web interface and API require an owner-managed administrator username and password and [server-side authorization](docs/architecture.md#authenticated-local-access). Production HTTP, authentication, persistence, and the web UI are not implemented. Network lighting mutations remain disabled.
+**4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
+
+**Next: 4C.2B — administrator credential storage, password verification, and USB-only provisioning/recovery.** Sessions and authenticated routes belong to **4C.2C**. The future web interface and API require [server-side authorization](docs/architecture.md#authenticated-local-access). Network lighting operations remain disabled.
 
 No repository license has been selected.

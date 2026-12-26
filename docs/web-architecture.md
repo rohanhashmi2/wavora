@@ -77,9 +77,11 @@ The proposal has **18 method/URI pairs** before static assets or any additional 
 ## Proposed sequence
 
 1. **4C.1 — resource probe (complete for the tested scope):** isolated real-radio HTTP/HTTPS comparison with synthetic application data, a disposable test TLS identity and no production application credentials or network RF admission. Compressed asset and production authentication budgets remain separate.
-2. **4C.2 — authentication and administrator foundation (next):** implement and verify credential provisioning and storage, password verification, sessions, logout, rate limiting, Host/Origin checks, CSRF, bounded inputs, and USB-only recovery under the approved local HTTP model. Measure authentication resource costs and serve authenticated read-only diagnostics first; no network lighting mutations.
-3. **4C.3 — scheduler and REST integration:** implement origin-aware retention, strict request validation and read-only job/status views. Test admissions and deduplication using a mock/no-RF adapter. Keep real RF mutations disabled until authorization and integration checks pass.
-4. **4C.4 — standalone UI and acceptance:** package the existing design system and React/Vite workflow into the measured LittleFS budget. Verify supported browsers, UI state/error handling, signed-in operation, and on-device coexistence. No OTA or internet exposure.
+2. **4C.2A — [production HTTP foundation](handoff.md#milestone-4c2a-verification-closeout) (complete for the tested scope):** the owner verified the real-radio build at **1,070,883 flash / 53,228 static RAM bytes** and the locked notice on port 80 in Safari. No authenticated routes or network access to lighting. Chrome compatibility remains open for final acceptance.
+3. **4C.2B — administrator credentials (next):** implement and verify administrator credential storage, password verification, and USB-only provisioning/recovery under the approved local HTTP model. Measure verifier resource costs; no sessions or authenticated routes in this slice.
+4. **4C.2C — sessions and authenticated routes:** add the login/session lifecycle, logout, rate limiting, Host/Origin checks, CSRF protection, and bounded auth inputs. Apply server-side authorization and begin with read-only routes. No network lighting mutations.
+5. **4C.3 — scheduler and REST integration:** implement origin-aware retention, strict request validation and read-only job/status views. Test admissions and deduplication using a mock/no-RF adapter. Keep real RF mutations disabled until authorization and integration checks pass.
+6. **4C.4 — standalone UI and acceptance:** package the existing design system and React/Vite workflow into the measured LittleFS budget. Verify supported browsers, UI state/error handling, signed-in operation, and on-device coexistence. No OTA or internet exposure.
 
 ## 4C.1 isolated probe
 

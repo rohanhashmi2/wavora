@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "HttpServer.h"
 #include "LightingWorker.h"
 #include "SerialLineParser.h"
 #include "WifiManager.h"
@@ -346,6 +347,16 @@ static void reportNetwork() {
   if (status.discovery == DiscoveryState::Available) discovery = "available (registered locally)";
   if (status.discovery == DiscoveryState::Failed) discovery = "failed (retrying while connected)";
   Serial.printf("mDNS: %s.local — %s.\n", kDiscoveryHostname, discovery);
+  switch (httpServerState()) {
+    case HttpServerState::WaitingForStation:
+      Serial.println(status.state == WifiState::Disabled ? "HTTP: disabled." : "HTTP: waiting for station IPv4.");
+      break;
+    case HttpServerState::Starting: Serial.println("HTTP: starting."); break;
+    case HttpServerState::Locked: Serial.println("HTTP: listening; setup locked."); break;
+    case HttpServerState::StartFailed: Serial.println("HTTP: start failed; waiting for a new station address."); break;
+    case HttpServerState::StopFailed: Serial.println("HTTP: stop failed; restart halted until reboot."); break;
+    case HttpServerState::TaskFailed: Serial.println("HTTP: supervisor unavailable until reboot."); break;
+  }
   if (status.state != WifiState::Disabled) {
     Serial.printf("Heap free: %lu bytes (before Wi-Fi: %lu).\n", static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(status.heapBeforeStart));
@@ -466,6 +477,7 @@ static void handleSerialLine(const SerialLine& line) {
 
 void loop() {
   wifi.poll();
+  pollHttpServer(wifi);
   serviceWorkerOutput();
   for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {
     if (!Serial.available()) {
