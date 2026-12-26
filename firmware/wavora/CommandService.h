@@ -21,6 +21,7 @@ struct CommandResult {
 };
 
 using CommandReporter = void(const CommandResult& result);
+using ContextCommandReporter = void(void* context, const CommandResult& result);
 
 enum class CalibrationKind : uint8_t { Full, BrightnessOnly };
 
@@ -77,6 +78,7 @@ class CommandService {
   CommandResult execute(DeviceId id, Action action);
   // Report each result before its inter-device delay. Stop on a radio error.
   void executeAll(Action action, CommandReporter& report);
+  void executeAll(Action action, ContextCommandReporter& report, void* context);
   const EstimatedLightingState* estimatedState(DeviceId id) const { return lighting_.find(id); }
   ExecutionResult calibrate(DeviceId id, CalibrationKind kind);
   ExecutionResult executeTarget(DeviceId id, LightingDimension dimension, int percent);

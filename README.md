@@ -44,6 +44,7 @@ python3 firmware/tests/verify_legacy_parity.py
 python3 firmware/tests/verify_radio_failures.py
 python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
+python3 firmware/tests/verify_request_scheduler.py
 ```
 
 The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun the test commands:
@@ -59,6 +60,7 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 ## Repository layout
 
 - [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfTransmitter` drives the CC1101. `LightingPlanner` only calculates plans.
+- `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, a four-entry FIFO, and four retained result slots. The Arduino loop does not use them yet.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
 - [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
@@ -68,6 +70,8 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **Milestone 3 is complete.** The 3E.2 temperature controls passed host tests and owner Arduino IDE Verify. The [3E.2 closeout](docs/handoff.md#milestone-3e2-verification-closeout) records the owner-reported functional checks separately from the independent simulated tests. Neither establishes measured RF timing, actual light output, wall-clock duration, or lamp acknowledgment.
 
-**Next: [Milestone 4A — request scheduling and execution isolation](docs/architecture.md#milestone-4a--request-scheduling-and-execution-isolation).** Serial execution is synchronous today: input may wait in the UART receive buffer and can be lost if the buffer overflows. Wait for the current result before sending another command. 4A will separate request handling from a single serialized RF execution path. Networking, the local API, persistence, and the web UI are not implemented.
+**Milestone 4A.1 is complete.** The [verification closeout](docs/handoff.md#milestone-4a1-verification-closeout) records the scheduler's host checks, owner Arduino IDE Verify, and owner-reported regression checks of the existing Serial path. The scheduler is not instantiated in production and has not been tested concurrently on hardware.
+
+**Next: 4A.2 — ESP32 worker and asynchronous Serial integration.** Serial execution is still synchronous: input may wait in the UART buffer and can be lost if it overflows. Wait for the current result before sending another command. Networking, the local API, persistence, and the web UI are not implemented.
 
 No repository license has been selected.

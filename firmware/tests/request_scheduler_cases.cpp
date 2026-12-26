@@ -1,0 +1,295 @@
+#include <cassert>
+#include <cstdio>
+#include <vector>
+
+#include "RequestScheduler.h"
+
+using namespace wavora;
+
+namespace {
+
+struct Transmission {
+  DeviceId device;
+  uint32_t word;
+};
+
+std::vector<Transmission> sends;
+std::vector<unsigned long> delays;
+size_t failAt = 0;
+RadioOutcome failure = RadioOutcome::Sent;
+
+void resetRadio() {
+  sends.clear();
+  delays.clear();
+  failure = RadioOutcome::Sent;
+}
+
+DeviceSelection only(DeviceId id) {
+  DeviceSelection selection;
+  assert(selection.add(id));
+  return selection;
+}
+
+RequestId submit(RequestScheduler& scheduler, const LightingRequest& request) {
+  const auto admission = scheduler.submit(request);
+  assert(admission.status == AdmissionStatus::Accepted && admission.id != kNoRequest);
+  assert(scheduler.state(admission.id) == RequestState::Pending);
+  return admission.id;
+}
+
+ScheduledRequest start(RequestScheduler& scheduler, RequestId expectedId) {
+  ScheduledRequest work{};
+  assert(scheduler.startNext(work) == StartStatus::Started && work.id == expectedId);
+  assert(scheduler.state(work.id) == RequestState::Executing);
+  return work;
+}
+
+FinishedRequest consume(RequestScheduler& scheduler, RequestId id) {
+  FinishedRequest result{};
+  assert(scheduler.consume(id, result) && result.id == id);
+  assert(result.state == (result.outcome.succeeded() ? RequestState::Completed : RequestState::Failed));
+  assert(scheduler.state(id) == RequestState::Unknown && !scheduler.consume(id, result));
+  return result;
+}
+
+FinishedRequest run(RequestScheduler& scheduler, CommandService& service, RequestId id) {
+  const auto work = start(scheduler, id);
+  assert(scheduler.finish(work.id, executeLightingRequest(service, work.request)));
+  return consume(scheduler, id);
+}
+
+void invalidRequests() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto badDevice = static_cast<DeviceId>(255);
+  const auto badDimension = static_cast<LightingDimension>(255);
+  const auto brightness = LightingDimension::Brightness;
+  const auto right = DeviceId::CornerRight;
+  const auto selected = only(right);
+  for (const auto& request : {
+      LightingRequest{}, LightingRequest::individual(badDevice, Action::On),
+      LightingRequest::individual(right, Action::Count), LightingRequest::all(static_cast<Action>(255)),
+      LightingRequest::calibration(badDevice, CalibrationKind::Full),
+      LightingRequest::calibration(right, static_cast<CalibrationKind>(255)),
+      LightingRequest::target(badDevice, brightness, 0), LightingRequest::target(right, badDimension, 0),
+      LightingRequest::target(right, brightness, -1), LightingRequest::target(right, brightness, 256),
+      LightingRequest::selectedTargets({}, brightness, 50), LightingRequest::selectedTargets(selected, badDimension, 50),
+      LightingRequest::selectedTargets(selected, brightness, 101), LightingRequest::scene(static_cast<SceneId>(123)),
+      LightingRequest::temperature(static_cast<TemperaturePreference>(1), selected),
+      LightingRequest::temperature(TemperaturePreference::Warm, {}),
+  }) {
+    const auto admission = scheduler.submit(request);
+    assert(admission.status == AdmissionStatus::InvalidRequest && admission.id == kNoRequest);
+    const auto outcome = executeLightingRequest(service, request);
+    assert(outcome.kind() == RequestKind::Invalid && !outcome.succeeded());
+  }
+  ScheduledRequest work{};
+  assert(scheduler.startNext(work) == StartStatus::Empty && work.id == kNoRequest);
+  assert(scheduler.state(kNoRequest) == RequestState::Unknown && sends.empty());
+  assert(submit(scheduler, LightingRequest::individual(right, Action::Off)) == 1);
+}
+
+void fifoAndBackpressure() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto right = DeviceId::CornerRight;
+  const Action actions[] = {Action::On, Action::Off, Action::Brighter, Action::Dimmer,
+                            Action::Warmer, Action::Cooler, Action::Cycle, Action::Night};
+  const uint32_t words[] = {0x98CA41, 0x98CA1A, 0x98CA2F, 0x98CA3C, 0x98CA82, 0x98CA77, 0x98CA5E, 0x98CA65};
+
+  for (RequestId id = 1; id <= 4; ++id) assert(submit(scheduler, LightingRequest::individual(right, actions[id - 1])) == id);
+  auto refused = scheduler.submit(LightingRequest::individual(right, Action::Night));
+  assert(refused.status == AdmissionStatus::QueueFull && refused.id == kNoRequest && sends.empty());
+  auto work = start(scheduler, 1);
+  assert(submit(scheduler, LightingRequest::individual(right, actions[4])) == 5);  // Reuse the wrapped pending slot.
+  ScheduledRequest blocked{90, {}};
+  FinishedRequest early{91, RequestState::Unknown, {}};
+  assert(scheduler.startNext(blocked) == StartStatus::Busy && blocked.id == 90);
+  assert(!scheduler.consume(1, early) && !scheduler.consume(2, early) && early.id == 91);
+  assert(!scheduler.finish(1, {}) && !scheduler.finish(0, {}));
+  const auto first = executeLightingRequest(service, work.request);
+  assert(!scheduler.finish(2, first) && scheduler.state(1) == RequestState::Executing);
+  assert(scheduler.finish(1, first) && !scheduler.finish(1, first));
+  for (RequestId id = 2; id <= 4; ++id) {
+    work = start(scheduler, id);
+    assert(scheduler.finish(id, executeLightingRequest(service, work.request)));
+  }
+  for (RequestId id = 6; id <= 8; ++id) assert(submit(scheduler, LightingRequest::individual(right, actions[id - 1])) == id);
+  assert(scheduler.submit(LightingRequest::individual(right, Action::On)).status == AdmissionStatus::QueueFull);
+  assert(scheduler.startNext(blocked) == StartStatus::ResultsFull && blocked.id == 90);
+  assert(sends.size() == 4 && scheduler.state(5) == RequestState::Pending);
+  for (RequestId id = 1; id <= 4; ++id) assert(scheduler.state(id) == RequestState::Completed);
+  assert(consume(scheduler, 3).outcome.individual()->word == words[2]);
+  work = start(scheduler, 5);
+  assert(scheduler.finish(5, executeLightingRequest(service, work.request)));
+  assert(scheduler.startNext(blocked) == StartStatus::ResultsFull && scheduler.state(6) == RequestState::Pending);
+  for (RequestId id : {4u, 1u, 2u, 5u}) assert(consume(scheduler, id).outcome.individual()->word == words[id - 1]);
+  for (RequestId id = 6; id <= 8; ++id) assert(run(scheduler, service, id).state == RequestState::Completed);
+  assert(scheduler.startNext(blocked) == StartStatus::Empty && sends.size() == 8);
+  for (size_t i = 0; i < sends.size(); ++i) assert(sends[i].device == right && sends[i].word == words[i]);
+  assert(submit(scheduler, LightingRequest::individual(right, Action::On)) == 9);
+}
+
+void executionUsesCurrentState() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto right = DeviceId::CornerRight;
+  const auto brightness = LightingDimension::Brightness;
+  const auto temperature = LightingDimension::Temperature;
+  const auto selected = only(right);
+  const auto turnOn = submit(scheduler, LightingRequest::individual(right, Action::On));
+  const auto calibrate = submit(scheduler, LightingRequest::calibration(right, CalibrationKind::Full));
+  const auto target = submit(scheduler, LightingRequest::target(right, brightness, 50));
+  const auto sameTarget = submit(scheduler, LightingRequest::selectedTargets(selected, brightness, 50));
+  assert(service.estimatedState(right)->power == EstimatedPower::Unknown && sends.empty());
+  assert(run(scheduler, service, turnOn).outcome.individual()->status == CommandStatus::Sent);
+  assert(run(scheduler, service, calibrate).outcome.execution()->sentCount == 13);
+  assert(run(scheduler, service, target).outcome.execution()->sentCount == 3);
+  auto result = run(scheduler, service, sameTarget);
+  assert(result.outcome.batch()->devices[0].status == BatchDeviceStatus::AlreadyAtTarget && sends.size() == 17);
+  result = run(scheduler, service, submit(scheduler, LightingRequest::selectedTargets(selected, temperature, 50)));
+  assert(result.outcome.batch()->devices[0].target.sentCount == 3 && service.estimatedState(right)->temperature == 3);
+  result = run(scheduler, service, submit(scheduler, LightingRequest::calibration(right, CalibrationKind::BrightnessOnly)));
+  assert(result.outcome.execution()->sentCount == 6 && service.estimatedState(right)->brightness == 0);
+  result = run(scheduler, service, submit(scheduler, LightingRequest::target(right, temperature, 50)));
+  assert(result.state == RequestState::Completed && result.outcome.execution()->status == ExecutionStatus::AlreadyAtTarget);
+
+  const auto turnOff = submit(scheduler, LightingRequest::individual(right, Action::Off));
+  const auto nowImpossible = submit(scheduler, LightingRequest::target(right, brightness, 100));
+  const auto first = sends.size();
+  assert(run(scheduler, service, turnOff).state == RequestState::Completed);
+  result = run(scheduler, service, nowImpossible);
+  assert(result.state == RequestState::Failed && result.outcome.execution()->status == ExecutionStatus::Rejected);
+  assert(result.outcome.execution()->refusal == PlanStatus::DeviceNotEstimatedOn && sends.size() == first + 1);
+}
+
+void allActions() {
+  CommandService service;
+  RequestScheduler scheduler;
+  for (size_t i = 0; i < kActionCount; ++i) {
+    const auto action = static_cast<Action>(i);
+    const auto first = sends.size();
+    const auto pacing = delays.size();
+    const auto result = run(scheduler, service, submit(scheduler, LightingRequest::all(action)));
+    assert(result.state == RequestState::Completed && result.outcome.group()->count == kDeviceCount);
+    assert(sends.size() == first + kDeviceCount && delays.size() == pacing + kDeviceCount);
+    for (size_t index = 0; index < kDeviceCount; ++index) {
+      const auto& item = result.outcome.group()->devices[index];
+      assert(item.device->id == kDevices[index].id && item.action == action && item.status == CommandStatus::Sent);
+      assert(item.word == sends[first + index].word && delays[pacing + index] == 50);
+    }
+  }
+}
+
+void queuedSceneAndPreference() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto all = DeviceSelection::all();
+  const auto preference = submit(scheduler, LightingRequest::temperature(TemperaturePreference::Neutral, all));
+  const auto scene = submit(scheduler, LightingRequest::scene(SceneId::Movie));
+  const auto noOp = submit(scheduler, LightingRequest::scene(SceneId::Movie));
+  assert(service.temperaturePreference() == TemperaturePreference::Warm && sends.empty());
+  auto result = run(scheduler, service, preference);
+  assert(result.state == RequestState::Completed && result.outcome.batch()->status == BatchStatus::NoEligibleDevices);
+  assert(service.temperaturePreference() == TemperaturePreference::Neutral && sends.empty());
+  result = run(scheduler, service, scene);
+  assert(result.state == RequestState::Completed && result.outcome.scene()->devices[3].execution.sentCount == 32);
+  assert(sends.size() == 35 && service.estimatedState(DeviceId::LedStrip)->temperature == 5);
+  result = run(scheduler, service, noOp);
+  assert(result.state == RequestState::Completed && sends.size() == 35);
+  for (const auto& lamp : result.outcome.scene()->devices) assert(lamp.status == SceneDeviceStatus::Skipped);
+}
+
+void partialResults() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto master = submit(scheduler, LightingRequest::all(Action::On));
+  const auto right = DeviceId::CornerRight;
+  const auto turnOff = submit(scheduler, LightingRequest::individual(right, Action::Off));
+  failAt = sends.size() + 1;
+  failure = RadioOutcome::Uncertain;
+  const auto group = run(scheduler, service, master);
+  const auto* report = group.outcome.group();
+  assert(group.state == RequestState::Failed && report->count == 2 && sends.size() == 2);
+  assert(report->devices[0].device->id == right && report->devices[0].status == CommandStatus::Sent);
+  assert(report->devices[1].device->id == DeviceId::CornerLeft && report->devices[1].status == CommandStatus::RadioError);
+  assert(report->devices[1].radio.outcome == RadioOutcome::Uncertain && report->devices[1].radio.code == -64);
+  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Unknown);
+  assert(scheduler.state(turnOff) == RequestState::Pending);
+  failure = RadioOutcome::Sent;
+  assert(run(scheduler, service, turnOff).state == RequestState::Completed);
+
+  // A queued broadcast can fail preflight because an earlier request made the strip cycle unknown.
+  const auto cycle = submit(scheduler, LightingRequest::individual(DeviceId::LedStrip, Action::Cycle));
+  const auto groupCycle = submit(scheduler, LightingRequest::all(Action::Cycle));
+  failAt = sends.size();
+  failure = RadioOutcome::Uncertain;
+  const auto uncertain = run(scheduler, service, cycle);
+  assert(uncertain.state == RequestState::Failed && uncertain.outcome.individual()->radio.outcome == RadioOutcome::Uncertain);
+  const auto first = sends.size();
+  const auto refused = run(scheduler, service, groupCycle);
+  assert(refused.state == RequestState::Failed && refused.outcome.group()->count == 1);
+  assert(refused.outcome.group()->devices[0].device->id == DeviceId::LedStrip);
+  assert(refused.outcome.group()->devices[0].status == CommandStatus::CycleUnknown && sends.size() == first);
+}
+
+void partialSceneAndBatch() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto right = DeviceId::CornerRight;
+  const auto left = DeviceId::CornerLeft;
+  const auto all = DeviceSelection::all();
+  failAt = sends.size() + 1;
+  failure = RadioOutcome::FailedBeforeEmission;
+  auto result = run(scheduler, service, submit(scheduler, LightingRequest::scene(SceneId::Cozy)));
+  assert(result.state == RequestState::Failed && result.outcome.scene()->status == SceneStatus::Interrupted);
+  const auto* lamps = result.outcome.scene()->devices;
+  assert(lamps[0].status == SceneDeviceStatus::Failed && lamps[0].execution.sentCount == 1);
+  assert(lamps[0].execution.lastCommand.radio.outcome == RadioOutcome::FailedBeforeEmission);
+  assert(lamps[1].status == SceneDeviceStatus::NotAttempted && lamps[3].status == SceneDeviceStatus::NotAttempted);
+
+  failure = RadioOutcome::Sent;
+  for (auto id : {right, left}) {
+    assert(run(scheduler, service, submit(scheduler, LightingRequest::individual(id, Action::On))).state == RequestState::Completed);
+    assert(run(scheduler, service, submit(scheduler, LightingRequest::calibration(id, CalibrationKind::Full))).state ==
+           RequestState::Completed);
+  }
+  failAt = sends.size() + 4;  // Right reaches 50%; left fails on step two.
+  failure = RadioOutcome::Uncertain;
+  result = run(scheduler, service, submit(scheduler, LightingRequest::selectedTargets(all, LightingDimension::Brightness, 50)));
+  assert(result.state == RequestState::Failed && result.outcome.batch()->status == BatchStatus::Interrupted);
+  const auto* batch = result.outcome.batch()->devices;
+  assert(batch[0].status == BatchDeviceStatus::Completed && batch[0].target.sentCount == 3);
+  assert(batch[1].status == BatchDeviceStatus::Failed && batch[1].target.sentCount == 1);
+  assert(batch[1].target.lastCommand.radio.outcome == RadioOutcome::Uncertain);
+  assert(batch[2].status == BatchDeviceStatus::SkippedUnknownPower && batch[3].status == BatchDeviceStatus::SkippedUnknownPower);
+  assert(service.estimatedState(right)->brightness == 3 && service.estimatedState(left)->power == EstimatedPower::Unknown);
+  assert(sends.size() == failAt + 1);
+}
+
+}  // namespace
+
+void delay(unsigned long ms) { delays.push_back(ms); }
+
+namespace wavora {
+namespace rf {
+
+RadioResult transmit(const Device& device, uint32_t word) {
+  const auto index = sends.size();
+  sends.push_back({device.id, word});
+  if (index == failAt && failure != RadioOutcome::Sent) return {failure, -64, 0, true};
+  return {RadioOutcome::Sent, 0, 0, true};
+}
+
+}  // namespace rf
+}  // namespace wavora
+
+int main() {
+  for (auto test : {invalidRequests, fifoAndBackpressure, executionUsesCurrentState, allActions,
+                    queuedSceneAndPreference, partialResults, partialSceneAndBatch}) {
+    resetRadio();
+    test();
+  }
+  std::printf("Request scheduler checks passed: 7 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
+              sizeof(RequestScheduler), sizeof(LightingRequest), sizeof(LightingOutcome));
+}

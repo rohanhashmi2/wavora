@@ -13,6 +13,10 @@ CommandResult rejected(const Device& device, Action action, PrepareStatus status
   return {reason, &device, action, 0, {}};
 }
 
+void reportWithoutContext(void* context, const CommandResult& result) {
+  (*static_cast<CommandReporter**>(context))(result);
+}
+
 }  // namespace
 
 CommandResult CommandService::execute(DeviceId id, Action action) {
@@ -26,8 +30,13 @@ CommandResult CommandService::execute(DeviceId id, Action action) {
 }
 
 void CommandService::executeAll(Action action, CommandReporter& report) {
+  auto* reporter = &report;
+  executeAll(action, reportWithoutContext, &reporter);
+}
+
+void CommandService::executeAll(Action action, ContextCommandReporter& report, void* context) {
   if (!isValidAction(action)) {
-    report({CommandStatus::InvalidAction, nullptr, action, 0, {}});
+    report(context, {CommandStatus::InvalidAction, nullptr, action, 0, {}});
     return;
   }
   // Reject an unsupported group (including an unknown strip cycle) before any
@@ -35,14 +44,14 @@ void CommandService::executeAll(Action action, CommandReporter& report) {
   for (const Device& device : kDevices) {
     const PrepareStatus status = resolver_.prepare(device, action).status;
     if (status != PrepareStatus::Ready) {
-      report(rejected(device, action, status));
+      report(context, rejected(device, action, status));
       return;
     }
   }
 
   for (const Device& device : kDevices) {
     const CommandResult result = executeDevice(device, action);
-    report(result);
+    report(context, result);
     if (result.status == CommandStatus::RadioError) {
       return;
     }

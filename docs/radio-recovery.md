@@ -23,7 +23,7 @@ Use 115200 baud and select **Newline** or **Both NL & CR**. Input is case-insens
 
 The sketch reads at most 16 available bytes and handles at most one complete line per loop. A line can have up to 32 bytes before LF, including spaces and any CR. If a line exceeds that limit, all remaining bytes up to LF are discarded and one `Command line too long.` rejection is printed. Embedded non-printable or non-ASCII bytes are rejected; empty lines and malformed commands do not send RF.
 
-Execution is synchronous. The sketch does not read new commands during an active sequence. Incoming bytes may wait in the UART receive buffer; if that buffer overflows, input can be lost. This is separate from the 32-byte line limit. There is no application request queue or acceptance notice for buffered input. Wait for the full result before sending another command.
+Execution is synchronous. The sketch does not read new commands during an active sequence. Incoming bytes may wait in the UART receive buffer; if that buffer overflows, input can be lost. This is separate from the 32-byte line limit. The [4A.1 scheduler](architecture.md#4a1--typed-requests-and-bounded-scheduling) is not connected to Serial, so buffered input has no request ID or acceptance notice. Wait for the full result before sending another command.
 
 There is no partial-line timeout. Unfinished input stays buffered until LF or restart, and sitting idle never executes it. If you did not intend to complete a pending line, restart to discard it without submitting it. An already-oversized line can be cleared by sending LF, which rejects it without sending RF.
 

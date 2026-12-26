@@ -109,17 +109,28 @@ The worst case is **84 sends**: up to `temperatureLevels − 1` for the change, 
 
 ## Milestone 4A — Request scheduling and execution isolation
 
-The current Serial request handler runs synchronously. It does not read Serial while executing an RF sequence. Incoming bytes may wait in the UART receive buffer; overflow can lose input. Buffered bytes are not accepted requests, and there is no application queue yet.
+The current Serial request handler runs synchronously. It does not read Serial while executing an RF sequence. Incoming bytes may wait in the UART receive buffer; overflow can lose input. Buffered bytes are not accepted requests, and Serial is not wired to an application queue.
 
-4A is the next milestone, not implemented in the Milestone 3 firmware:
+### 4A.1 — Typed requests and bounded scheduling
 
-- Handle requests asynchronously from execution using a bounded command queue. Keep one serialized RF execution path and one owner of command state.
-- Report pending (queued) and busy (executing) status. Explicitly reject requests when capacity is exhausted; do not silently drop them.
-- Evaluate whether newer slider or scene requests should supersede obsolete **pending** requests. Do not interrupt active RF transmission.
+`LightingRequest` covers individual actions, master power and other supported all-device actions, calibration, individual and selected-device targets, scenes, and temperature preferences. `RequestScheduler` validates request structure on submission, without reading lamp state. A worker calls `startNext`, passes the returned request once to the synchronous `executeLightingRequest` adapter, then calls `finish` with the same ID and typed outcome. The adapter delegates to the existing `CommandService`; prerequisites and the current temperature preference for scenes are evaluated at execution time. Production Serial still calls the lighting engine synchronously; it does not use this queue.
+
+- **Admission:** invalid and full requests are explicitly rejected without an ID or RF. Accepted requests get an increasing nonzero 32-bit ID, unique within this scheduler instance. IDs are not reused: exhaustion rejects further admission instead of wrapping. They are not persistent or globally unique.
+- **Execution:** a four-entry pending ring preserves FIFO order across wraparound. Only one request can be `Executing`; an accepted request starts `Pending` and finishes `Completed` or `Failed`. Valid no-ops complete; execution-time refusal or interruption fails. Neither state represents lamp acknowledgment.
+- **Results:** four fixed result slots retain both successes and failures until a caller consumes the result by ID. Starting a request reserves a slot; if all slots are occupied, `startNext` reports `ResultsFull` and leaves pending work in order. Up to eight requests can be outstanding, including completed but unconsumed results. `consume` copies and removes a terminal result; a consumed or absent ID reports `Unknown`. If consumers stop draining results, execution can stall by design. There is no eviction, retry, cancellation, coalescing, superseding, or priority.
+- **Payloads and memory:** the result keeps the command, sequence, selected batch, or scene outcome unchanged, including partial completion and uncertain RF errors. Legacy group outcomes keep their ordered service reports; missing device reports mean not attempted. The scheduler uses four request records, four tagged result records, and one active ID/tag. The worker holds its claimed request and outcome separately. No steady-state heap allocation. Host sizes are recorded in the handoff; ESP32 layout may differ.
+
+4A.1 is complete. The [verification closeout](handoff.md#milestone-4a1-verification-closeout) separates host scheduler tests from the owner's Arduino IDE Verify and hardware regression of the synchronous Serial path. The scheduler is not instantiated in production and has not undergone concurrent hardware testing.
+
+### 4A.2 — ESP32 worker and asynchronous Serial integration
+
+- Serial and future HTTP are request producers. A single worker owns `CommandService` and RF and calls the adapter once per claimed request. No other caller bypasses the scheduler to send commands.
+- Serialize short scheduler operations. Obtain state for readers through synchronized snapshots published by the worker, not live service references. Release scheduler and snapshot locks before RF transmission or pacing delays; synchronize only when claiming work, publishing snapshots and results, or servicing request metadata.
+- Expose pending and busy status and explicitly report admission rejection and result backpressure. Evaluate superseding obsolete **pending** slider or scene requests only after defining the semantics. Do not interrupt active RF. No worker, threads, or ESP32 tasks exist in 4A.1.
 
 ## Constraints to verify before integration
 - **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
-- **RF ownership:** one execution path owns the radio and command state. Future HTTP callers should use the same bounded request path as Serial once it exists. Never blindly repeat a relative adjustment.
+- **RF ownership:** one execution path owns the radio and command state. Future HTTP callers should use the same bounded request path as Serial once it is connected. Never blindly repeat a relative adjustment.
 - **Wi-Fi and pulse timing:** Wi-Fi activity and scheduling can introduce timing jitter. Compare physical pulse timing and lamp response with Wi-Fi off, idle, and under load before treating the networked build as RF-equivalent. Host mock traces do not prove on-air timing.
 - **Local access:** do not expose the ESP32 API to the internet. Define LAN binding, authentication, and CSRF/origin protections before enabling real controls; same-origin hosting is not access control. Validate requests and reject arbitrary RF input. Never commit credentials or tokens to Git, including in firmware, frontend assets, or example configs.
 
@@ -127,7 +138,7 @@ The current Serial request handler runs synchronously. It does not read Serial w
 1. Repository bootstrap/import: inspect files, preserve verified local sketches byte-for-byte, documentation, .gitignore, README, no application scaffolding yet, choose license with owner. No changing or flashing code.
 2. **Modular firmware — complete:** preserved the legacy snapshots, added modular RF and Serial handling, and passed host regression tests, Arduino IDE Verify, and [owner-reported physical command checks](handoff.md#milestone-2-physical-verification). This does not establish instrument-measured pulse timing, long-duration reliability, or lamp acknowledgment.
 3. **Lighting control — complete:** 3A (capabilities and estimates), 3B (normalized planning), 3C (individual calibration and execution), 3D (selected-device targets), 3E.1 (fixed lighting scenes), and 3E.2 (independent temperature switching). The [3E.2 closeout](handoff.md#milestone-3e2-verification-closeout) records host regressions, owner IDE Verify, owner-reported functional checks, and independent simulated tests. Those checks do not establish measured RF timing, actual light output, wall-clock duration, or lamp acknowledgment.
-4. **Next: 4A — request scheduling and execution isolation**, before networking and the local API. UI mock work remains planned: fixed scenes, renaming, independent lamp controls, and global adjustments with per-lamp exclusions; owner reviews desktop and mobile screenshots.
+4. **4A — request scheduling and execution isolation**, before networking and the local API. **4A.1 is complete:** typed requests and bounded scheduling, not connected to Serial. **Next: 4A.2 — ESP32 worker and asynchronous Serial integration.** UI mock work remains planned.
 5. Real integration and synchronization: endpoint baseline, mapping, mixed/unknown states, night-mode behavior, tests and owner acceptance.
 6. CI and public GitHub polish: clean build from clone, documentation, license chosen by owner, check credentials/privacy, confirm before pushing or publishing.
 
