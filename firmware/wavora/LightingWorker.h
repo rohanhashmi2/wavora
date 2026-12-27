@@ -30,12 +30,24 @@ struct WorkerAdmission {
   AdmissionResult request;
 };
 
-// Only the Arduino loop calls the public methods. The worker exclusively owns
-// the engine. The mutex publishes queue metadata and snapshots together.
+struct WorkerHttpAdmission {
+  bool available;
+  HttpAdmission job;
+};
+
+struct HttpJobView {
+  FinishedRequest result{};  // Populated only for Completed or Failed.
+  LightingSnapshot snapshot;  // Latest published snapshot, not per-job history.
+};
+
+// Start once before admitting work. The worker exclusively owns the engine;
+// concurrent callers access queue metadata and snapshots through the mutex.
 class LightingWorker {
  public:
   void start();
   WorkerAdmission submit(const LightingRequest& request);
+  WorkerHttpAdmission submitHttp(const LightingRequest& request);
+  HttpJobState lookupHttp(HttpJobId id, HttpJobView& view);
   bool consumeNext(FinishedRequest& result);
   WorkerStatus status();
 
@@ -48,6 +60,7 @@ class LightingWorker {
   StaticSemaphore_t mutexStorage_;
   SemaphoreHandle_t mutex_ = nullptr;
   TaskHandle_t task_ = nullptr;
+  bool httpReady_ = false;
 };
 
 }  // namespace wavora

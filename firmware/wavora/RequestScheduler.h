@@ -8,6 +8,7 @@ using RequestId = uint32_t;
 constexpr RequestId kNoRequest = 0;
 
 enum class RequestState : uint8_t { Unknown, Pending, Executing, Completed, Failed };
+enum class RequestOrigin : uint8_t { Serial, Http };
 enum class AdmissionStatus : uint8_t { Accepted, InvalidRequest, QueueFull, IdExhausted };
 enum class StartStatus : uint8_t { Started, Empty, Busy, ResultsFull };
 
@@ -17,8 +18,12 @@ struct AdmissionResult {
 };
 
 struct ScheduledRequest {
+  ScheduledRequest(RequestId id = kNoRequest, const LightingRequest& request = {},
+                   RequestOrigin origin = RequestOrigin::Serial)
+      : id(id), request(request), origin(origin) {}
   RequestId id;
   LightingRequest request;
+  RequestOrigin origin;
 };
 
 struct FinishedRequest {
@@ -29,23 +34,47 @@ struct FinishedRequest {
   TemperaturePreference preference;
 };
 
-// Externally serialized metadata only. In 4A.2, claim work under a scheduler
-// lock, execute outside the lock, then publish the outcome under the lock.
+struct HttpJobId {
+  uint64_t boot;
+  RequestId sequence;
+};
+
+struct HttpAdmission {
+  AdmissionStatus status;
+  HttpJobId id;  // Both fields zero unless accepted.
+};
+
+enum class HttpJobState : uint8_t { Unknown, Expired, Pending, Executing, Completed, Failed };
+
+// Externally serialized metadata only. Claim under lock, execute outside it,
+// and publish the outcome and lighting snapshot together under lock.
 class RequestScheduler {
  public:
   static constexpr size_t kPendingCapacity = 4;
   static constexpr size_t kResultCapacity = 4;
+  static constexpr size_t kHttpHistoryCapacity = 4;
+  static constexpr size_t kHttpRemovalCapacity = 8;
+  static constexpr uint64_t kHttpRetentionUs = 120ULL * 1000 * 1000;
 
-  RequestScheduler() = default;
+  // firstId is injectable for boundary tests; production starts at one.
+  explicit RequestScheduler(RequestId firstId = 1) : nextId_(firstId) {}
   RequestScheduler(const RequestScheduler&) = delete;
   RequestScheduler& operator=(const RequestScheduler&) = delete;
 
   AdmissionResult submit(const LightingRequest& request);
+  // Set once at boot. Zero leaves HTTP admission disabled.
+  void setBootEpoch(uint64_t boot);
+  HttpAdmission submitHttp(const LightingRequest& request);
   StartStatus startNext(ScheduledRequest& work);
+  // HTTP completion and lookup use the same monotonic microsecond clock.
   bool finish(RequestId id, const LightingOutcome& outcome,
-              TemperaturePreference preference = TemperaturePreference::Warm);
+              TemperaturePreference preference = TemperaturePreference::Warm,
+              uint64_t nowUs = 0);
   RequestState state(RequestId id) const;
-  // Copies and removes a terminal result by ID. An absent, pending, or active
+  // Only terminal states modify output. Expiry is lazy; an expired result can
+  // never be returned, even if it is still resident before this lookup.
+  HttpJobState lookupHttp(HttpJobId id, uint64_t nowUs, FinishedRequest& output);
+  // Copies and removes a Serial terminal result by ID. An absent, pending, or active
   // ID returns false and leaves output unchanged. A consumed ID becomes Unknown.
   bool consume(RequestId id, FinishedRequest& output);
   bool consumeOldest(FinishedRequest& output);
@@ -59,14 +88,24 @@ class RequestScheduler {
   Status status() const;
 
  private:
+  AdmissionResult enqueue(const LightingRequest& request, RequestOrigin origin);
+  void expireHttp(uint64_t nowUs);
+  void removeOldestHttp();
+
   ScheduledRequest pending_[kPendingCapacity]{};
   FinishedRequest results_[kResultCapacity]{};
-  RequestId nextId_ = 1;
-  RequestId activeId_ = kNoRequest;
-  LightingRequest activeRequest_;
+  FinishedRequest httpHistory_[kHttpHistoryCapacity]{};
+  uint64_t httpCompletedAt_[kHttpHistoryCapacity]{};
+  RequestId httpRemoved_[kHttpRemovalCapacity]{};
+  uint64_t boot_ = 0;
+  RequestId nextId_;
+  ScheduledRequest active_;
   size_t head_ = 0;
   size_t pendingCount_ = 0;
   size_t resultCount_ = 0;
+  size_t httpHead_ = 0;
+  size_t httpCount_ = 0;
+  size_t httpRemovalNext_ = 0;
 };
 
 }  // namespace wavora

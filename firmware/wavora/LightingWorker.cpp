@@ -2,11 +2,42 @@
 
 #include <Arduino.h>
 
+#if defined(ARDUINO_ARCH_ESP32)
+#include <bootloader_random.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#else
+#include <chrono>
+#endif
+
 namespace wavora {
 namespace {
 
 constexpr uint32_t kWorkerStackBytes = 8192;
 constexpr UBaseType_t kWorkerPriority = 1;
+
+uint64_t monotonicUs() {
+#if defined(ARDUINO_ARCH_ESP32)
+  return static_cast<uint64_t>(esp_timer_get_time());
+#else
+  using namespace std::chrono;
+  return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+#endif
+}
+
+uint64_t bootEpoch() {
+#if defined(ARDUINO_ARCH_ESP32)
+  // start() runs once before RF, Wi-Fi, or Bluetooth startup. Wavora has no
+  // ADC/I2S user here; enable the documented boot entropy source briefly.
+  uint64_t epoch = 0;
+  bootloader_random_enable();
+  esp_fill_random(&epoch, sizeof(epoch));
+  bootloader_random_disable();
+  return epoch;
+#else
+  return 1;  // A host worker test represents one boot.
+#endif
+}
 
 class Lock {
  public:
@@ -27,6 +58,9 @@ void LightingWorker::start() {
     published_.health = WorkerHealth::StartFailed;
     return;
   }
+  const auto epoch = bootEpoch();
+  scheduler_.setBootEpoch(epoch);
+  httpReady_ = epoch != 0;
   const BaseType_t core = configNUMBER_OF_CORES == 2 ? 1 - xPortGetCoreID() : tskNO_AFFINITY;
   if (xTaskCreatePinnedToCore(entry, "wavora-rf", kWorkerStackBytes, this,
                              kWorkerPriority, &task_, core) != pdPASS) {
@@ -46,6 +80,28 @@ WorkerAdmission LightingWorker::submit(const LightingRequest& request) {
   }
   if (result.status == AdmissionStatus::Accepted) xTaskNotifyGive(task_);
   return {true, result};
+}
+
+WorkerHttpAdmission LightingWorker::submitHttp(const LightingRequest& request) {
+  if (task_ == nullptr || !httpReady_) return {false, {AdmissionStatus::InvalidRequest, {}}};
+  HttpAdmission result;
+  {
+    const Lock lock(mutex_);
+    if (published_.health == WorkerHealth::InternalFault) {
+      return {false, {AdmissionStatus::InvalidRequest, {}}};
+    }
+    result = scheduler_.submitHttp(request);
+  }
+  if (result.status == AdmissionStatus::Accepted) xTaskNotifyGive(task_);
+  return {true, result};
+}
+
+HttpJobState LightingWorker::lookupHttp(HttpJobId id, HttpJobView& view) {
+  if (task_ == nullptr || !httpReady_) return HttpJobState::Unknown;
+  const Lock lock(mutex_);
+  const auto state = scheduler_.lookupHttp(id, monotonicUs(), view.result);
+  if (state != HttpJobState::Unknown && state != HttpJobState::Expired) view.snapshot = published_.snapshot;
+  return state;
 }
 
 bool LightingWorker::consumeNext(FinishedRequest& result) {
@@ -108,10 +164,10 @@ void LightingWorker::run() {
     const auto headroom = uxTaskGetStackHighWaterMark(nullptr);
     {
       const Lock lock(mutex_);
-      if (scheduler_.finish(work.id, outcome, snapshot.preference)) {
+      if (scheduler_.finish(work.id, outcome, snapshot.preference, monotonicUs())) {
         published_.snapshot = snapshot;
       } else {
-        // A claim reserves its result slot. If that invariant fails, stop
+        // A claimed job must always have a valid publication path. Stop
         // instead of executing another request or pretending this job finished.
         published_.health = WorkerHealth::InternalFault;
       }

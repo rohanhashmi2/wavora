@@ -6,6 +6,7 @@
 #include "RadioLib.h"
 #include "SPI.h"
 #include "CommandService.h"
+#include "LightingWorker.h"
 #include "SerialLineParser.h"
 
 #ifdef WAVORA_TEST_WIFI
@@ -1504,6 +1505,68 @@ void serialWorkerUnavailable(bool failMutex) {
   assert(words.empty());
 }
 
+void httpWorkerConcurrency() {
+  static LightingWorker worker;
+  expect({{Call::Begin, 0}, {Call::Ook, 0}, {Call::Power, 0}, {Call::Standby, 0}});
+  worker.start();
+  mock_rtos::task().pump();
+  const auto right = DeviceId::CornerRight;
+  const auto on = LightingRequest::individual(right, Action::On);
+  const auto off = LightingRequest::individual(right, Action::Off);
+  const auto first = worker.submitHttp(on);
+  assert(first.available && first.job.status == AdmissionStatus::Accepted);
+  expectSequence(5);
+  duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
+  mock_rtos::task().pump();
+
+  HttpJobId ids[2]{};
+  auto caller = [&](size_t index) {
+    HttpJobView view;
+    assert(worker.lookupHttp(first.job.id, view) == HttpJobState::Executing);
+    assert(view.snapshot.lastFinished == kNoRequest);
+    assert(view.snapshot.devices[static_cast<size_t>(right)].power == EstimatedPower::Unknown);
+    const auto admission = worker.submitHttp(off);
+    assert(admission.available && admission.job.status == AdmissionStatus::Accepted);
+    ids[index] = admission.job.id;
+    assert(worker.lookupHttp(ids[index], view) == HttpJobState::Pending);
+    assert(worker.submit(on).request.status == AdmissionStatus::Accepted);
+  };
+  std::thread a(caller, 0), b(caller, 1);
+  a.join();
+  b.join();
+  assert(ids[0].sequence != ids[1].sequence);
+  assert(worker.status().queue.pendingCount == 4);
+  assert(worker.submitHttp(off).job.status == AdmissionStatus::QueueFull);
+  FinishedRequest serial{};
+  assert(!worker.consumeNext(serial));
+
+  std::thread reader([&] {
+    for (size_t i = 0; i < 200; ++i) {
+      HttpJobView view;
+      const auto state = worker.lookupHttp(first.job.id, view);
+      if (state == HttpJobState::Executing) {
+        assert(view.snapshot.lastFinished == kNoRequest);
+      } else {
+        assert(state == HttpJobState::Completed && view.result.id == first.job.id.sequence);
+        assert(view.snapshot.lastFinished >= view.result.id);
+      }
+    }
+  });
+  mock_rtos::task().pump();
+  reader.join();
+  assert(words.size() == 5 && worker.status().snapshot.lastFinished == 5);
+  for (const auto id : ids) {
+    HttpJobView view;
+    assert(worker.lookupHttp(id, view) == HttpJobState::Completed && view.result.id == id.sequence);
+    assert(view.snapshot.lastFinished == 5);
+  }
+  for (int i = 0; i < 2; ++i) {
+    assert(worker.consumeNext(serial));
+    assert(serial.id != ids[0].sequence && serial.id != ids[1].sequence && serial.id != first.job.id.sequence);
+  }
+  assert(!worker.consumeNext(serial));
+}
+
 }  // namespace
 
 int radioCall(RadioCall call) {
@@ -1551,7 +1614,9 @@ void observeLoopDelay(unsigned long ms) {
 int main(int argc, char** argv) {
   assert(argc == 2);
   const std::string scenario = argv[1];
-  if (scenario.find("init-") == 0) {
+  if (scenario == "http-worker-concurrency") {
+    httpWorkerConcurrency();
+  } else if (scenario.find("init-") == 0) {
     initFailure(scenario);
   } else if (scenario == "lifecycle") {
     radioLifecycle();

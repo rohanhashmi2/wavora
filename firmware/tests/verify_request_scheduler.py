@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test the scheduler and real lighting engine with a mocked RF boundary."""
 
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,9 @@ import tempfile
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sanitizer", choices=("undefined",))
+    args = parser.parse_args()
     tests = Path(__file__).resolve().parent
     sketch = tests.parent / "wavora"
     modules = (
@@ -21,6 +25,7 @@ def main():
         subprocess.run(
             [
                 os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                *([f"-fsanitize={args.sanitizer}", "-fno-sanitize-recover=all"] if args.sanitizer else []),
                 "-I", work, "-I", sketch, tests / "request_scheduler_cases.cpp",
                 *(sketch / f"{module}.cpp" for module in modules), "-o", executable,
             ],

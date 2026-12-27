@@ -120,7 +120,7 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 ## Repository layout
 
 - [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfTransmitter` drives the CC1101. `LightingPlanner` only calculates plans.
-- `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, a four-entry FIFO, and four retained result slots. `LightingWorker` connects them to a dedicated ESP32 task; the Arduino loop submits mutations and reads snapshots.
+- `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, and a shared four-pending FIFO. `LightingWorker` owns the dedicated ESP32 task and publishes snapshots. Serial drains its own four result slots; HTTP-origin work has separate bounded history, exercised only by host callers at this stage.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
 - [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
@@ -144,6 +144,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
 
-**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** Next: **4C.3 — scheduler and REST API integration** (not started). Network lighting operations remain disabled.
+**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** [4C.3A — transport-aware scheduling and bounded HTTP job retention](docs/handoff.md#4c3a-verification-closeout) is complete for the tested scope. The owner verified the production build and a Serial scene; mixed-origin scheduling remains host-tested only. Next: 4C.3B. Network lighting operations remain disabled.
 
 No repository license has been selected.

@@ -321,6 +321,7 @@ NETWORK_DISABLED = {
                      "mDNS: wavora.local — inactive.", "HTTP: disabled.", "Heap free:", "Invalid lighting request.", "Command line too long.",
                      "Corner Right -> ON | 0x98CA41"),
 }
+WORKER_CASES = {"http-worker-concurrency": ()}
 NETWORK_INCOMPLETE = {"net-incomplete": NETWORK_DISABLED["net-disabled"]}
 NETWORK_CONFIGURED = {
     "net-connected": (
@@ -376,7 +377,7 @@ TEST_PASSWORD = "mock-passphrase-only"
 def main():
     cases = dict((*CASES.items(), *SERIAL_CASES.items(), *LIGHTING_CASES.items(),
                   *BATCH_CASES.items(), *SCENE_CASES.items(), *TEMPERATURE_CASES.items(),
-                  *NETWORK_DISABLED.items()))
+                  *NETWORK_DISABLED.items(), *WORKER_CASES.items()))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append", choices=[*cases, *NETWORK_CONFIGURED, *NETWORK_INCOMPLETE],
                         help="run only this scenario (repeatable)")
@@ -486,6 +487,7 @@ def main():
         print(f"Fixed scene checks passed: {len(SCENE_CASES)} scenarios")
         print(f"Temperature preference checks passed: {len(TEMPERATURE_CASES)} scenarios")
         print(f"Unconfigured Wi-Fi checks passed: {len(NETWORK_DISABLED)} scenario")
+        print(f"HTTP-origin worker concurrency checks passed: {len(WORKER_CASES)} scenario")
 
 
 if __name__ == "__main__":
