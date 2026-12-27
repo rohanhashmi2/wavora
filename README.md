@@ -35,13 +35,13 @@ Do not share the secrets file or firmware built with real credentials; the compi
 
 Wavora uses one administrator account and generates a unique 256-bit access key instead of accepting a human-chosen password. The device stores only a verifier and cannot show the key again. Setup and recovery are USB-only; the HTTP page remains locked until usable administrator credentials are available.
 
-Connect the board directly by USB, close Arduino Serial Monitor, and run the [local provisioning client](tools/admin_usb.py) from the repository root in a trusted, non-logged interactive terminal. Replace `/dev/cu.usbserial-YOUR_PORT` with the USB port shown in Arduino IDE.
+Connect the board directly by USB, close Arduino Serial Monitor, and run the [local provisioning client](tools/admin/admin_usb.py) from the repository root in a trusted, non-logged interactive terminal. Replace `/dev/cu.usbserial-YOUR_PORT` with the USB port shown in Arduino IDE.
 
 ### Generate and save the administrator credentials
 
 ```sh
-python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT status
-python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT create
+python3 tools/admin/admin_usb.py /dev/cu.usbserial-YOUR_PORT status
+python3 tools/admin/admin_usb.py /dev/cu.usbserial-YOUR_PORT create
 ```
 
 1. Run `status` first. Use `create` only if it reports `unprovisioned`. An `unsupported credential profile` cannot be verified or replaced by this firmware.
@@ -53,13 +53,13 @@ python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT create
 With the same direct USB connection and Serial Monitor closed, run:
 
 ```sh
-python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT recover
+python3 tools/admin/admin_usb.py /dev/cu.usbserial-YOUR_PORT recover
 ```
 
 1. When asked `Replace the current record without its key over physical USB? Type CONFIRM:`, type `CONFIRM` and press Return. You do not need the old key.
 2. After Wavora saves the replacement, update the **Password** field in your Apple Passwords entry with the newly displayed key. **The previous key stops working as soon as the replacement is saved.**
 
-Use `verify` to check a saved key or `rotate` to replace it while you still know it. Enter existing keys only at the client's non-echoing prompt. Never use a network serial bridge for provisioning. If the response is lost, check `status` before taking any further action; a replacement may already have been saved. See the [hardware verification plan](docs/handoff.md#owner-hardware-test-plan-for-4c2b).
+See the [administrator USB guide](tools/admin/README.md) for verification and rotation commands. Enter existing keys only at the client's non-echoing prompt. Never use a network serial bridge for provisioning. If the response is lost, check `status` before taking any further action; a replacement may already have been saved.
 
 ## Use Serial
 
@@ -123,7 +123,7 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 - `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, and a shared four-pending FIFO. `LightingWorker` owns the dedicated ESP32 task and publishes snapshots. Serial drains its own four result slots; HTTP-origin work has separate bounded history, exercised only by host callers at this stage.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
-- [`tools/`](tools/) — preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches.
+- [`tools/`](tools/) — [administrator USB client](tools/admin/README.md), [HTTP/HTTPS resource probe](tools/web-probe/README.md), and preserved [frequency scanner](tools/frequency-scanner/FREQUENCY_SCANNER/FREQUENCY_SCANNER.ino) and [pulse capture](tools/pulse-capture/PULSE_CAPTURE/PULSE_CAPTURE.ino) sketches. Each archived sketch keeps its matching Arduino folder inside its descriptive tool folder.
 - [`docs/`](docs/) — [RF reference](docs/rf-reference.md), [radio recovery](docs/radio-recovery.md), [architecture](docs/architecture.md), [design system](docs/design-system.md), and [verification history](docs/handoff.md). Contributor guidance is in [AGENTS.md](AGENTS.md).
 
 ## Roadmap
