@@ -213,6 +213,14 @@ void assertAuth(const std::string& scenario) {
     assert(page.body.find("Sign in to your lighting hub") != std::string::npos);
     assert(page.body.find("<label for=\"password\">Password</label>") != std::string::npos);
     assert(page.body.find("autocomplete=\"username\"") != std::string::npos);
+    const auto username = page.body.find("id=\"username\"");
+    const auto password = page.body.find("id=\"password\"");
+    assert(username != std::string::npos && password != std::string::npos && username < password);
+    const auto usernameTag = page.body.substr(username, password - username);
+    assert(usernameTag.find("value=") == std::string::npos);
+    assert(page.body.find("value=\"admin\"") == std::string::npos);
+    const auto passwordTag = page.body.substr(password, page.body.find("</div>", password) - password);
+    assert(passwordTag.find("value=") == std::string::npos);
     assert(page.body.find("class=\"spinner\" aria-hidden=\"true\"") != std::string::npos);
     assert(page.body.find("prefers-reduced-motion:reduce") != std::string::npos);
     assert(page.body.find("role=\"status\"") != std::string::npos && page.body.find("role=\"alert\"") != std::string::npos);

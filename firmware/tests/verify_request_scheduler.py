@@ -5,7 +5,11 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+from verify_legacy_parity import copy_sketch
 
 
 def main():
@@ -13,13 +17,14 @@ def main():
     parser.add_argument("--sanitizer", choices=("undefined",))
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
-    sketch = tests.parent / "wavora"
     modules = (
         "Actions", "CommandResolver", "CommandService", "Devices", "LightingExecution",
         "LightingPlanner", "LightingRequests", "LightingState", "RequestScheduler", "Scenes",
     )
     with tempfile.TemporaryDirectory(prefix="wavora-scheduler-") as directory:
         work = Path(directory)
+        sketch = work / "wavora"
+        copy_sketch(tests.parent / "wavora", sketch)
         (work / "Arduino.h").write_text("#pragma once\nvoid delay(unsigned long);\n", encoding="utf-8")
         executable = work / "request-scheduler"
         subprocess.run(

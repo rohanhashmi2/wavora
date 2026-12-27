@@ -167,12 +167,16 @@ int main() {
 """
 
 
+REFERENCE_CONFIG = Path(__file__).resolve().parent / "reference_household_config.h"
+
+
 def copy_sketch(source, destination):
     """Build only checked-in source shapes, without reading local credentials."""
     destination.mkdir()
     for path in source.iterdir():
         if path.suffix in (".h", ".cpp", ".ino") and path.name != "arduino_secrets.h":
             shutil.copyfile(path, destination / path.name)
+    shutil.copyfile(REFERENCE_CONFIG, destination / "HouseholdConfig.h")
 
 
 def main():
@@ -193,7 +197,8 @@ def main():
             subprocess.run(
                 [
                     os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                    "-I", work, "-I", firmware / "tests/freertos-mock", "-pthread",
+                    "-I", work, "-I", firmware / "tests/freertos-mock",
+                    "-I", firmware / "tests/rmt-mock", "-pthread",
                     *(["-DASYNC_SKETCH"] if modules else []),
                     "-x", "c++", sketch, *modules, work / "driver.cpp",
                     "-o", executable,
@@ -217,9 +222,23 @@ def main():
             "Examples: r+, lw, s0, t1": "Examples: 11, 10, 2+, 3-, 4w, a0",
         }
 
+        def pulses_from_events(events):
+            pulses = []
+            pending = None
+            for event in events:
+                if event.startswith("write 4 "):
+                    pending = int(event.split()[-1])
+                elif event.startswith("us "):
+                    if pending is None:
+                        raise SystemExit(f"Pulse duration without a GPIO level: {events}")
+                    pulses.append((pending, int(event.split()[1])))
+                    pending = None
+            return pulses
+
         def block_traces(lines, legacy):
-            # Compare input boundaries, all RF/board events, and exact ordered
-            # Serial text. Async completion moves only the report placement.
+            # Compare input boundaries, radio/setup events, reconstructed pulse
+            # timings, and exact ordered Serial text. RMT GPIO ownership adds
+            # pinMode calls that the software-timed legacy path does not emit.
             events, reports, header = [], [], "startup:"
             draining = False
             for line in [*lines, "input: END"]:
@@ -230,7 +249,9 @@ def main():
                         if any(" | 0x" in report for report in reports):
                             if events.pop() != "ms 10":
                                 raise AssertionError("Missing legacy post-command Serial delay")
-                    yield header, events, reports
+                    radio_events = [event for event in events
+                                    if event.startswith(("baud ", "ms ", "radio ", "spi ", "module "))]
+                    yield header, radio_events, pulses_from_events(events), reports
                     events, reports, header = [], [], line
                     draining = False
                 elif line == "read delimiter 10":
@@ -314,6 +335,130 @@ def main():
                 )
                 assert result.returncode != 0 and message in result.stderr, result.stderr
         print(f"PASS compile-time configuration validation: {len(invalid_rows) + len(invalid_labels)} rejected fixtures")
+
+        live = firmware / "wavora"
+        live_compile = subprocess.run(
+            [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", "-I", live,
+             live / "Devices.cpp", live / "Scenes.cpp"],
+            capture_output=True, text=True, timeout=15,
+        )
+        assert live_compile.returncode == 0, live_compile.stderr
+        print("PASS live HouseholdConfig.h compiles")
+
+        def lowered_scenes():
+            source = work / "scene-dump.cpp"
+            source.write_text(
+                '#include <cstdio>\n#include "Scenes.h"\n'
+                "int main() {\n"
+                "  for (const auto& scene : wavora::kScenes) {\n"
+                '    std::printf("%u %s %s", static_cast<unsigned>(scene.id), scene.key, scene.name);\n'
+                "    for (const auto& target : scene.targets)\n"
+                '      std::printf(" %d %u", target.on, target.brightnessPercent);\n'
+                '    std::printf("\\n");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            executable = work / "scene-dump"
+            subprocess.run(
+                [os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                 "-I", modular.parent, source, modular.parent / "Scenes.cpp", "-o", executable],
+                check=True,
+            )
+            return subprocess.check_output([executable], text=True)
+
+        config.write_text(original, encoding="utf-8")
+        baseline_scenes = lowered_scenes()
+        expected_scenes = (
+            "0 cozy Cozy 1 75 1 75 1 50 0 0\n"
+            "1 movie Movie 0 0 0 0 0 0 1 50\n"
+            "2 gaming Gaming 1 75 1 75 0 0 1 75\n"
+            "3 hangout Hangout 1 100 1 100 1 50 1 50\n"
+            "4 late-night Late Night 1 30 1 30 0 0 0 0\n"
+            "5 ambient Ambient 0 0 0 0 1 30 1 30\n"
+        )
+        assert baseline_scenes == expected_scenes, baseline_scenes
+        reordered = original
+        for before, after in (
+            ("On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)",
+             "Off(DeviceId::Light04), On(DeviceId::Light03, 50), On(DeviceId::Light02, 75), On(DeviceId::Light01, 75)"),
+            ("Off(DeviceId::Light01), Off(DeviceId::Light02), Off(DeviceId::Light03), On(DeviceId::Light04, 50)",
+             "On(DeviceId::Light04, 50), Off(DeviceId::Light03), Off(DeviceId::Light02), Off(DeviceId::Light01)"),
+            ("On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), Off(DeviceId::Light03), On(DeviceId::Light04, 75)",
+             "On(DeviceId::Light04, 75), Off(DeviceId::Light03), On(DeviceId::Light02, 75), On(DeviceId::Light01, 75)"),
+            ("On(DeviceId::Light01, 100), On(DeviceId::Light02, 100), On(DeviceId::Light03, 50), On(DeviceId::Light04, 50)",
+             "On(DeviceId::Light04, 50), On(DeviceId::Light03, 50), On(DeviceId::Light02, 100), On(DeviceId::Light01, 100)"),
+            ("On(DeviceId::Light01, 30), On(DeviceId::Light02, 30), Off(DeviceId::Light03), Off(DeviceId::Light04)",
+             "Off(DeviceId::Light04), Off(DeviceId::Light03), On(DeviceId::Light02, 30), On(DeviceId::Light01, 30)"),
+            ("Off(DeviceId::Light01), Off(DeviceId::Light02), On(DeviceId::Light03, 30), On(DeviceId::Light04, 30)",
+             "On(DeviceId::Light04, 30), On(DeviceId::Light03, 30), Off(DeviceId::Light02), Off(DeviceId::Light01)"),
+        ):
+            reordered = reordered.replace(before, after, 1)
+        config.write_text(reordered, encoding="utf-8")
+        assert lowered_scenes() == baseline_scenes
+        print("PASS reordered scene targets: identical lowered DeviceId order and percentages")
+
+        invalid_scenes = (
+            (original.replace("Off(DeviceId::Light04)", "Off(DeviceId::Light01)", 1), "one On/Off target per device"),
+            (original.replace("Off(DeviceId::Light04)", "Off(static_cast<DeviceId>(255))", 1), "one On/Off target per device"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 101)", 1), "one On/Off target per device"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, -1)", 1), "one On/Off target per device"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 256)", 1), "one On/Off target per device"),
+            (original.replace('"Cozy"', '""', 1), "valid names"),
+            (original.replace('"Cozy"', f'"{"x" * 49}"', 1), "valid names"),
+            (original.replace("SceneId::Movie", "SceneId::Cozy", 1), "unique known IDs"),
+            (original.replace("SceneId::Cozy", "static_cast<SceneId>(200)", 1), "unique known IDs"),
+            (original.replace('"cozy"', '"evening"', 1), "stable keys"),
+            (original.replace('"cozy"', '"cozy\\0bad"', 1), "stable keys"),
+            (original.replace('"cozy"', '"cozyX"', 1), "stable keys"),
+            (original.replace(
+                '  {SceneId::Ambient, "ambient", "Ambient",\n'
+                "    Off(DeviceId::Light01), Off(DeviceId::Light02), On(DeviceId::Light03, 30), On(DeviceId::Light04, 30)},\n",
+                "",
+            ), "six known scenes"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 2147483647)", 1),
+             "one On/Off target per device"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 4294967295u)", 1),
+             "one On/Off target per device"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 1LL << 40)", 1),
+             "one On/Off target per device"),
+        )
+        for content, message in invalid_scenes:
+            config.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", "-I", modular.parent,
+                 modular.parent / "Scenes.cpp"],
+                capture_output=True, text=True, timeout=15,
+            )
+            assert result.returncode != 0 and message in result.stderr, result.stderr
+        rejected_types = (
+            original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 50.9)", 1),
+            original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, true)", 1),
+            original.replace("On(DeviceId::Light01, 75)",
+                             "household::SceneTarget(DeviceId::Light01, true, 50.9)", 1),
+            original.replace("On(DeviceId::Light01, 75)",
+                             "household::SceneTarget(DeviceId::Light01, true, true)", 1),
+        )
+        for content in rejected_types:
+            config.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", "-I", modular.parent,
+                 modular.parent / "Scenes.cpp"],
+                capture_output=True, text=True, timeout=15,
+            )
+            assert result.returncode != 0, result.stderr
+        print(f"PASS compile-time scene validation: {len(invalid_scenes) + len(rejected_types)} rejected fixtures")
+
+        for brightness in [str(value) for value in range(0, 101)] + ["50u"]:
+            config.write_text(original.replace("On(DeviceId::Light01, 75)", f"On(DeviceId::Light01, {brightness})", 1),
+                              encoding="utf-8")
+            accepted = subprocess.run(
+                [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", "-I", modular.parent,
+                 modular.parent / "Scenes.cpp"],
+                capture_output=True, text=True, timeout=15,
+            )
+            assert accepted.returncode == 0, accepted.stderr
+        print("PASS ordinary integer brightness values 0 through 100 remain supported")
 
 
 if __name__ == "__main__":

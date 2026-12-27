@@ -47,6 +47,7 @@ def main():
                 name = module + suffix
                 shutil.copyfile(firmware / name, root / name)
         shutil.copyfile(firmware / "LightingExecution.cpp", root / "LightingExecution.cpp")
+        shutil.copyfile(tests / "reference_household_config.h", root / "HouseholdConfig.h")
         (root / "freertos").mkdir()
         for name in ("Arduino.h", "WiFi.h", "esp_http_server.h", "esp_timer.h", "freertos/queue.h"):
             (root / name).write_text('#include "http_server_mock.h"\n')
@@ -63,6 +64,21 @@ def main():
                 labels[0] = 'Café "North" \\ ☀ 🌙'
                 labels[1] = "x" * 48
                 reordered = original.replace("\n".join(rows), "\n".join(reversed(rows)))
+                for before, after in (
+                    ("On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)",
+                     "Off(DeviceId::Light04), On(DeviceId::Light03, 50), On(DeviceId::Light02, 75), On(DeviceId::Light01, 75)"),
+                    ("Off(DeviceId::Light01), Off(DeviceId::Light02), Off(DeviceId::Light03), On(DeviceId::Light04, 50)",
+                     "On(DeviceId::Light04, 50), Off(DeviceId::Light03), Off(DeviceId::Light02), Off(DeviceId::Light01)"),
+                    ("On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), Off(DeviceId::Light03), On(DeviceId::Light04, 75)",
+                     "On(DeviceId::Light04, 75), Off(DeviceId::Light03), On(DeviceId::Light02, 75), On(DeviceId::Light01, 75)"),
+                    ("On(DeviceId::Light01, 100), On(DeviceId::Light02, 100), On(DeviceId::Light03, 50), On(DeviceId::Light04, 50)",
+                     "On(DeviceId::Light04, 50), On(DeviceId::Light03, 50), On(DeviceId::Light02, 100), On(DeviceId::Light01, 100)"),
+                    ("On(DeviceId::Light01, 30), On(DeviceId::Light02, 30), Off(DeviceId::Light03), Off(DeviceId::Light04)",
+                     "Off(DeviceId::Light04), Off(DeviceId::Light03), On(DeviceId::Light02, 30), On(DeviceId::Light01, 30)"),
+                    ("Off(DeviceId::Light01), Off(DeviceId::Light02), On(DeviceId::Light03, 30), On(DeviceId::Light04, 30)",
+                     "On(DeviceId::Light04, 30), On(DeviceId::Light03, 30), Off(DeviceId::Light02), Off(DeviceId::Light01)"),
+                ):
+                    reordered = reordered.replace(before, after, 1)
                 config.write_text(reordered.replace('"Corner Right"', r'"Café \"North\" \\ ☀ 🌙"')
                                   .replace('"Corner Left"', f'"{labels[1]}"')
                                   .replace('"Living Room"', '"Private test room"'), encoding="utf-8")

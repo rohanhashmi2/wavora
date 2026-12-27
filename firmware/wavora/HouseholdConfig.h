@@ -1,6 +1,9 @@
 #pragma once
 
+#include <type_traits>
+
 #include "Devices.h"
+#include "Scenes.h"
 
 namespace wavora {
 namespace household {
@@ -24,6 +27,77 @@ constexpr DeviceLabels kLabels[] = {
   {DeviceId::Light02, "Corner Left", "Living Room"},
   {DeviceId::Light03, "Spiral Lamp", "Living Room"},
   {DeviceId::Light04, "LED Strip", "Living Room"},
+};
+
+template <typename T>
+struct IsBrightnessPercent {
+  static constexpr bool value = std::is_integral<T>::value && !std::is_same<T, bool>::value;
+};
+
+template <typename T>
+constexpr typename std::enable_if<IsBrightnessPercent<T>::value, bool>::type brightnessInRange(T value) {
+  return value >= 0 && value <= 100;
+}
+
+template <typename T>
+constexpr typename std::enable_if<IsBrightnessPercent<T>::value, int>::type storedBrightness(T value) {
+  return brightnessInRange(value) ? static_cast<int>(value) : -1;
+}
+
+// Editor-facing scene targets. Brightness must be a genuine integer, not bool
+// or a floating value, and is range-checked before it is stored.
+struct SceneTarget {
+  template <typename Percent>
+  constexpr SceneTarget(DeviceId device, bool on, Percent brightnessPercent,
+                        typename std::enable_if<IsBrightnessPercent<Percent>::value, int>::type = 0)
+      : id(device), powerOn(on), percent(storedBrightness(brightnessPercent)) {}
+
+  DeviceId id;
+  bool powerOn;
+  int percent;
+};
+
+template <typename Percent>
+constexpr typename std::enable_if<IsBrightnessPercent<Percent>::value, SceneTarget>::type
+On(DeviceId device, Percent brightnessPercent) {
+  return SceneTarget(device, true, brightnessPercent);
+}
+
+constexpr SceneTarget Off(DeviceId device) {
+  return SceneTarget(device, false, 0);
+}
+
+struct SceneDefinition {
+  template <size_t KeySize, size_t NameSize>
+  constexpr SceneDefinition(SceneId scene, const char (&keyText)[KeySize], const char (&nameText)[NameSize],
+                            SceneTarget first, SceneTarget second, SceneTarget third, SceneTarget fourth)
+      : id(scene), key(keyText), name(nameText), keyBytes(KeySize - 1), nameBytes(NameSize - 1),
+        targets{first, second, third, fourth} {}
+
+  SceneId id;
+  const char* key;
+  const char* name;
+  size_t keyBytes;
+  size_t nameBytes;
+  SceneTarget targets[kDeviceCount];
+};
+
+// Edit scene names and targets here. Keep the six identities, REST keys and
+// catalog order. Every scene must list Light01–Light04 exactly once. Target
+// declaration order does not affect dispatch. Off is explicit power-off.
+constexpr SceneDefinition kScenes[] = {
+  {SceneId::Cozy, "cozy", "Cozy",
+    On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)},
+  {SceneId::Movie, "movie", "Movie",
+    Off(DeviceId::Light01), Off(DeviceId::Light02), Off(DeviceId::Light03), On(DeviceId::Light04, 50)},
+  {SceneId::Gaming, "gaming", "Gaming",
+    On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), Off(DeviceId::Light03), On(DeviceId::Light04, 75)},
+  {SceneId::Hangout, "hangout", "Hangout",
+    On(DeviceId::Light01, 100), On(DeviceId::Light02, 100), On(DeviceId::Light03, 50), On(DeviceId::Light04, 50)},
+  {SceneId::LateNight, "late-night", "Late Night",
+    On(DeviceId::Light01, 30), On(DeviceId::Light02, 30), Off(DeviceId::Light03), Off(DeviceId::Light04)},
+  {SceneId::Ambient, "ambient", "Ambient",
+    Off(DeviceId::Light01), Off(DeviceId::Light02), On(DeviceId::Light03, 30), On(DeviceId::Light04, 30)},
 };
 
 }  // namespace household

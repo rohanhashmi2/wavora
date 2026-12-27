@@ -53,7 +53,7 @@ constexpr char kLoginPage[] = WAVORA_PAGE_START
   "<p class=\"subtitle\">Sign in to your lighting hub</p>"
   "<form id=\"login\" method=\"post\" action=\"/api/v1/session\">"
   "<div class=\"field\"><label for=\"username\">Username</label><input id=\"username\" name=\"username\" "
-  "autocomplete=\"username\" value=\"admin\" required maxlength=\"32\" autocapitalize=\"none\" spellcheck=\"false\"></div>"
+  "autocomplete=\"username\" required maxlength=\"32\" autocapitalize=\"none\" spellcheck=\"false\"></div>"
   "<div class=\"field\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" "
   "autocomplete=\"current-password\" required maxlength=\"64\" spellcheck=\"false\"></div>"
   "<button type=\"submit\"><span class=\"spinner\" aria-hidden=\"true\"></span><span class=\"button-label\">Sign in</span></button>"

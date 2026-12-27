@@ -425,7 +425,8 @@ def main():
             [
                 os.environ.get("CXX", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 *([f"-fsanitize={args.sanitizer}", "-fno-sanitize-recover=all"] if args.sanitizer else []),
-                "-I", work, "-I", sketch, "-I", tests / "freertos-mock", "-pthread",
+                "-I", work, "-I", sketch, "-I", tests / "freertos-mock",
+                "-I", tests / "rmt-mock", "-pthread",
                 *(["-DWAVORA_TEST_WIFI", "-I", tests / "wifi-mock"] if mock_wifi else []),
                 *(["-DWAVORA_TEST_WIFI_INCOMPLETE"] if args.mock_wifi_incomplete else []),
                 "-x", "c++", sketch / "wavora.ino",

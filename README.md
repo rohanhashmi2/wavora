@@ -1,6 +1,6 @@
 # Wavora — Atmosphere, engineered.
 
-Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three floor lamps and an LED strip independently over USB Serial, with master power and selected-device brightness and temperature controls. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission is synchronous and does not confirm lamp state.
+Wavora is a local-first RF lighting controller built around an ESP32 and a CC1101 radio. The current Arduino firmware controls three floor lamps and an LED strip independently over USB Serial, with master power and selected-device brightness and temperature controls. It preserves the legacy RF commands and adds bounded Serial input, radio error handling, and recovery for the strip's estimated temperature cycle. RF transmission uses the ESP32 RMT peripheral at a 1 MHz tick and does not confirm lamp state.
 
 **Milestone 2 baseline:** The owner [verified committed 2C.3 on hardware](docs/handoff.md#milestone-2-physical-verification) after a successful IDE Verify. The cause of the initial Serial corruption and apparent resets remains unknown; waveform timing and long-duration reliability were not measured.
 
@@ -61,11 +61,13 @@ python3 tools/admin/admin_usb.py /dev/cu.usbserial-YOUR_PORT recover
 
 See the [administrator USB guide](tools/admin/README.md) for verification and rotation commands. Enter existing keys only at the client's non-echoing prompt. Never use a network serial bridge for provisioning. If the response is lost, check `status` before taking any further action; a replacement may already have been saved.
 
-## Customize device labels
+## Customize household labels and scenes
 
-Edit [`HouseholdConfig.h`](firmware/wavora/HouseholdConfig.h) in the sketch folder, then use Arduino IDE **Verify** and upload normally when ready. Each `Light01`–`Light04` row has a display name and a room name. Row order is irrelevant. Labels use 1–48 UTF-8 bytes with no control characters or leading/trailing ASCII spaces. Names appear in Serial and the device catalog; rooms are configuration-only.
+Edit [`HouseholdConfig.h`](firmware/wavora/HouseholdConfig.h) in the sketch folder, then use Arduino IDE **Verify** and upload normally when ready. Each `Light01`–`Light04` row has a display name and a room name. Row order is irrelevant. Labels and scene names use 1–48 UTF-8 bytes with no control characters or leading/trailing ASCII spaces. Names appear in Serial and the device catalog; rooms are configuration-only.
 
-The REST IDs are `light-01`, `light-02`, `light-03`, and `light-04`, in Serial shortcut order `1`, `2`, `3`, `4`. Update API paths or selections that used the old REST keys; there are no aliases. Changing a label or room does not change the RF destination, shortcut, or fixed scene membership.
+Each of the six scenes lists every lamp with `On(device, brightnessPercent)` or `Off(device)`. Target declaration order does not affect dispatch. Keep the existing scene identities, REST keys and catalog order. Brightness must be a genuine integer percentage from 0 to 100, not `bool` or a floating value; `Off` is explicit power-off, not 0% brightness. Sparse membership is not supported yet. Malformed configuration fails Verify.
+
+The REST IDs are `light-01`, `light-02`, `light-03`, and `light-04`, in Serial shortcut order `1`, `2`, `3`, `4`. Update API paths or selections that used the old REST keys; there are no aliases. Changing a label, room or scene target does not change the RF destination or shortcut.
 
 ## Use Serial
 
@@ -109,6 +111,8 @@ python3 firmware/tests/verify_lighting_state.py
 python3 firmware/tests/verify_lighting_planner.py
 python3 firmware/tests/verify_request_scheduler.py
 python3 firmware/tests/verify_http_server.py
+python3 firmware/tests/verify_rmt_symbols.py
+python3 firmware/tests/verify_rmt_lifecycle.py
 ```
 
 For the administrator policy tests, run `python3 firmware/tests/verify_admin_credentials.py` with existing OpenSSL headers and `libcrypto` available to the host compiler. Set `OPENSSL_DIR` if they are outside its default search paths. The test uses an independent host crypto backend, not ESP32 hardware.
@@ -121,11 +125,11 @@ export SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platf
 export CXX=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++
 ```
 
-Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested pulse timings, and legacy Serial result text. Host integration tests also check async admission, snapshots, FIFO delivery, backpressure, and worker startup failure with mocked FreeRTOS APIs. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
+Parity checks all 34 RF words, reconstructed pulse timings against the legacy software transmitter, radio calls, and legacy Serial result text. RMT tests check native `rmt_data_t` conversion, reserved-memory bounds, timeout, initialization and deinitialization faults, and rejection of later transmissions after a latched GPIO-ownership fault. Host integration tests also check async admission, snapshots, FIFO delivery, backpressure, and worker startup failure with mocked FreeRTOS APIs. Standalone state and planner tests exercise estimate transitions and normalized mapping without Arduino or RadioLib stubs. Host tests do not measure actual pulse widths, RF emissions, or lamp response.
 
 ## Repository layout
 
-- [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfTransmitter` drives the CC1101. `LightingPlanner` only calculates plans.
+- [`firmware/wavora/`](firmware/wavora/) — `wavora.ino` handles Serial I/O; `SerialLineParser` frames input; `CommandService` dispatches commands and owns `LightingState`; `CommandResolver`, `Actions`, `Devices`, and `RfProtocol` define and resolve commands; `RfPulseEncoder` builds the five-repeat waveform; `RfTransmitter` drives the CC1101 through ESP32 RMT. `LightingPlanner` only calculates plans.
 - `LightingRequests` and `RequestScheduler` define typed requests, execution outcomes, and a shared four-pending FIFO. `LightingWorker` owns the dedicated ESP32 task and publishes snapshots. Serial drains its own four result slots; HTTP-origin work has separate bounded history.
 - [`firmware/legacy/`](firmware/legacy/) — preserved original controller used as the parity reference.
 - [`firmware/tests/`](firmware/tests/) — host parity, failure-injection, and Serial input checks.
@@ -150,6 +154,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
 
-**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** [4C.3A — transport-aware scheduling and bounded HTTP job retention](docs/handoff.md#4c3a-verification-closeout), [4C.3B — authenticated read-only REST](docs/handoff.md#4c3b-verification-closeout), and [4C.3C — authenticated lighting mutations](docs/handoff.md#4c3c-verification-closeout) are complete for the tested scope only. [4C.3D.2 — stable identities and household labels](docs/handoff.md#4c3d2-hardware-closeout) and [4C.3D.2B — neutral Serial shortcuts](docs/handoff.md#4c3d2b-hardware-closeout) are complete for the owner-tested scope. Next: **4C.3D.3 — configuration-driven scenes**. Scene configuration and dashboard work have not started.
+**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** [4C.3A — transport-aware scheduling and bounded HTTP job retention](docs/handoff.md#4c3a-verification-closeout), [4C.3B — authenticated read-only REST](docs/handoff.md#4c3b-verification-closeout), and [4C.3C — authenticated lighting mutations](docs/handoff.md#4c3c-verification-closeout) are complete for the tested scope only. [4C.3D.2 — stable identities and household labels](docs/handoff.md#4c3d2-hardware-closeout) and [4C.3D.2B — neutral Serial shortcuts](docs/handoff.md#4c3d2b-hardware-closeout) are complete for the owner-tested scope. [4C.3D.3A — compile-time scene configuration](docs/handoff.md#milestone-4c3d3a--compile-time-scene-configuration) is implemented and awaits independent review and owner hardware verification. The [RMT transmitter](docs/handoff.md#rmt-verification-closeout) is complete for the owner-tested scope. Sparse scene membership and dashboard work have not started.
 
 No repository license has been selected.

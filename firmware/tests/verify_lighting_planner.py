@@ -6,11 +6,14 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from verify_legacy_parity import copy_sketch
+
 
 def main():
     tests = Path(__file__).resolve().parent
-    sketch = tests.parent / "wavora"
     with tempfile.TemporaryDirectory(prefix="wavora-lighting-planner-") as directory:
+        sketch = Path(directory) / "wavora"
+        copy_sketch(tests.parent / "wavora", sketch)
         executable = Path(directory) / "lighting-planner"
         subprocess.run(
             [
