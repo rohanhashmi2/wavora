@@ -29,7 +29,37 @@ Wavora is a local-first RF lighting controller built around an ESP32 and a CC110
 2. Edit only the ignored copy: uncomment `SECRET_SSID` and `SECRET_PASS` and set them to the name and passphrase of your secured **2.4 GHz** home network. These are C++ string literals; escape embedded quotes and backslashes as needed. Keep **Core Debug Level** set to **None**.
 3. Verify using the same board selection. A missing file, missing definition, or empty value disables Wi-Fi without disabling Serial lighting control. To keep networking libraries out of the offline build, omit the file or leave at least one definition commented out. No separate library install is needed.
 
-Do not share the secrets file or firmware built with real credentials; the compiled artifacts contain them. Share diagnostic logs only after removing private network details such as the local IP address. This milestone does not provide a settings UI or persist credentials separately.
+Do not share the secrets file or firmware built with real credentials; the compiled artifacts contain them. Share diagnostic logs only after removing private network details such as the local IP address. The firmware does not provide a Wi-Fi settings UI or persist Wi-Fi credentials separately.
+
+## Administrator Setup and Recovery
+
+Wavora uses one administrator account and generates a unique 256-bit access key instead of accepting a human-chosen password. The device stores only a verifier and cannot show the key again. **The HTTP page stays locked**; setup and recovery are available only over USB.
+
+Connect the board directly by USB, close Arduino Serial Monitor, and run the [local provisioning client](tools/admin_usb.py) from the repository root in a trusted, non-logged interactive terminal. Replace `/dev/cu.usbserial-YOUR_PORT` with the USB port shown in Arduino IDE.
+
+### Generate and save the administrator credentials
+
+```sh
+python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT status
+python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT create
+```
+
+1. Run `status` first. Use `create` only if it reports `unprovisioned`. An `unsupported credential profile` cannot be verified or replaced by this firmware.
+2. At the confirmation prompt, type `CONFIRM` and press Return. After saving the record, the client displays the username `admin` and the new access key once.
+3. In Apple Passwords, create a login entry for `wavora.local`. Save `admin` as the username and paste the full access key into the **Password** field. Do not copy the key into documentation, shell commands, or logs.
+
+### Recover a forgotten or lost access key
+
+With the same direct USB connection and Serial Monitor closed, run:
+
+```sh
+python3 tools/admin_usb.py /dev/cu.usbserial-YOUR_PORT recover
+```
+
+1. When asked `Replace the current record without its key over physical USB? Type CONFIRM:`, type `CONFIRM` and press Return. You do not need the old key.
+2. After Wavora saves the replacement, update the **Password** field in your Apple Passwords entry with the newly displayed key. **The previous key stops working as soon as the replacement is saved.**
+
+Use `verify` to check a saved key or `rotate` to replace it while you still know it. Enter existing keys only at the client's non-echoing prompt. Never use a network serial bridge for provisioning. If the response is lost, check `status` before taking any further action; a replacement may already have been saved. See the [hardware verification plan](docs/handoff.md#owner-hardware-test-plan-for-4c2b).
 
 ## Use Serial
 
@@ -73,6 +103,8 @@ python3 firmware/tests/verify_request_scheduler.py
 python3 firmware/tests/verify_http_server.py
 ```
 
+For the administrator policy tests, run `python3 firmware/tests/verify_admin_credentials.py` with existing OpenSSL headers and `libcrypto` available to the host compiler. Set `OPENSSL_DIR` if they are outside its default search paths. The test uses an independent host crypto backend, not ESP32 hardware.
+
 The scripts default to `c++`; set `CXX` to override it (for example, `CXX=clang++ python3 firmware/tests/verify_legacy_parity.py`). On macOS, if the default compiler, SDK, or temporary directory is inaccessible, the following worked with full Xcode installed at its default location. Set these in the same shell and rerun the test commands:
 
 ```sh
@@ -110,6 +142,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
 
-**Next: 4C.2B — administrator credential storage, password verification, and USB-only provisioning/recovery.** Sessions and authenticated routes belong to **4C.2C**. The future web interface and API require [server-side authorization](docs/architecture.md#authenticated-local-access). Network lighting operations remain disabled.
+**4C.2B — administrator credentials and USB provisioning/recovery:** complete for the [tested scope](docs/handoff.md#4c2b-generated-access-key-closeout). **Next: 4C.2C — sessions and authenticated routes.** The future web interface and API require [server-side authorization](docs/architecture.md#authenticated-local-access). Network lighting operations remain disabled.
 
 No repository license has been selected.

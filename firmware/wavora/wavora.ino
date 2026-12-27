@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "AdminSerial.h"
 #include "HttpServer.h"
 #include "LightingWorker.h"
 #include "SerialLineParser.h"
@@ -82,6 +83,7 @@ void printMenu() {
 }
 
 void setup() {
+  prepareAdminSerial();  // Collect boot entropy before any Wi-Fi or RF initialization.
   Serial.begin(115200);
   delay(1500);
   worker.start();
@@ -432,6 +434,9 @@ static void handleSerialLine(const SerialLine& line) {
     case SerialLineKind::Net:
       reportNetwork();
       return;
+    case SerialLineKind::Admin:
+      startAdminCommand(static_cast<admin::Operation>(line.action));
+      return;
     case SerialLineKind::SetTemperaturePreference:
       submitRequest(LightingRequest::temperature(line.temperature, line.selection));
       return;
@@ -479,6 +484,7 @@ void loop() {
   wifi.poll();
   pollHttpServer(wifi);
   serviceWorkerOutput();
+  pollAdminSerial();
   for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {
     if (!Serial.available()) {
       delay(10);
@@ -486,6 +492,10 @@ void loop() {
     }
     const int byte = Serial.read();
     if (byte < 0) return;
+    if (consumeAdminByte(static_cast<uint8_t>(byte))) {
+      if (byte == '\n') return;
+      continue;
+    }
     const SerialLine line = serialParser.push(static_cast<uint8_t>(byte));
     if (line.kind != SerialLineKind::Pending) {
       handleSerialLine(line);

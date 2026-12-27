@@ -1,4 +1,5 @@
 #include "SerialLineParser.h"
+#include "AdminCredentials.h"
 
 namespace wavora {
 namespace {
@@ -49,6 +50,18 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
   }
   if (matches(verb, "net")) {
     return cursor == end ? SerialLine{SerialLineKind::Net, 0, 0, 0} : invalid;
+  }
+  if (matches(verb, "admin")) {
+    const Token command = takeToken(cursor, end);
+    if (cursor != end) return invalid;
+    admin::Operation operation;
+    if (matches(command, "status")) operation = admin::Operation::Status;
+    else if (matches(command, "create")) operation = admin::Operation::Create;
+    else if (matches(command, "verify")) operation = admin::Operation::Verify;
+    else if (matches(command, "rotate")) operation = admin::Operation::Rotate;
+    else if (matches(command, "recover")) operation = admin::Operation::Recover;
+    else return invalid;
+    return {SerialLineKind::Admin, 0, static_cast<char>(operation), 0};
   }
   if (matches(verb, "scene")) {
     const Token key = takeToken(cursor, end);

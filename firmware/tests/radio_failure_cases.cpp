@@ -341,6 +341,12 @@ void serialRecovery() {
 }
 
 void serialLines() {
+  SerialLineParser adminParser;
+  for (const uint8_t byte : std::string("admin migrate")) {
+    assert(adminParser.push(byte).kind == SerialLineKind::Pending);
+  }
+  assert(adminParser.push('\n').kind == SerialLineKind::InvalidExtended);
+
   expect({});
   serial("");
   serial(" \t\r");
