@@ -26,6 +26,7 @@ class LightingState {
  public:
   const EstimatedLightingState* find(DeviceId id) const;
   void observe(DeviceId id, Action action, RadioOutcome outcome);
+  void invalidate(DeviceId id);
 
  private:
   friend class CommandService;

@@ -79,7 +79,7 @@ Mutations print `Request <id> accepted.` and later `Request <id> completed.` or 
 
 For individual testing, `state 1` reports estimates, `cal 1` calibrates warmest temperature then minimum brightness, and `cal 1 b` calibrates brightness without changing temperature intentionally. `set 1 t 80` and `set 1 b 50` request one normalized target at a time. Temperature sends invalidate brightness estimates; recalibrate brightness explicitly as needed. These commands do not power on lamps and can occupy the worker for several seconds.
 
-Use `set a b 50` for all eligible lamps or `set a t 80 124` to adjust only Light01, Light02 and Light04. Off and unknown-power lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Exclusions do not apply to master `a1`/`a0`, and each lamp can still be controlled independently.
+Use `set a b 50` for all eligible lamps or `set a t 80 124` to adjust only Light01, Light02 and Light04. Off, unknown-power and persistently disabled lamps are reported as skipped; a preflight refusal on an eligible lamp stops the whole batch before RF. Master `a1`/`a0` skip disabled lamps and still ignore selection. `disable 1` / `enable 1` persist availability without sending RF. `devices` shows the published flags, a configuration fault, or `unavailable` until the worker has loaded settings.
 
 Try `scene cozy` or `scene movie` for a [fixed power and brightness scene](docs/architecture.md#fixed-lighting-scenes). Activation may visibly power or calibrate lamps as needed. It uses the current temperature preference, which starts at Warm after restart. The lamps remain independently controllable.
 
@@ -114,7 +114,10 @@ python3 firmware/tests/verify_http_server.py
 python3 firmware/tests/verify_rmt_symbols.py
 python3 firmware/tests/verify_rmt_lifecycle.py
 python3 firmware/tests/verify_sparse_scenes.py
+python3 firmware/tests/verify_device_settings.py
 ```
+
+`verify_device_settings.py` also compiles the production ESP32 `DeviceSettingsNvs.cpp` branch against a host NVS mock. That adapter suite covers missing records, malformed blobs, open/set/commit/read-back failures, `ESP_ERR_NVS_REMOVE_FAILED` after a write, handle cleanup, and FIFO RF blocking after an ambiguous persist.
 
 For the administrator policy tests, run `python3 firmware/tests/verify_admin_credentials.py` with existing OpenSSL headers and `libcrypto` available to the host compiler. Set `OPENSSL_DIR` if they are outside its default search paths. The test uses an independent host crypto backend, not ESP32 hardware.
 
@@ -155,6 +158,6 @@ Parity checks all 34 RF words, reconstructed pulse timings against the legacy so
 
 **4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
 
-**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** [4C.3A — transport-aware scheduling and bounded HTTP job retention](docs/handoff.md#4c3a-verification-closeout), [4C.3B — authenticated read-only REST](docs/handoff.md#4c3b-verification-closeout), and [4C.3C — authenticated lighting mutations](docs/handoff.md#4c3c-verification-closeout) are complete for the tested scope only. [4C.3D.2 — stable identities and household labels](docs/handoff.md#4c3d2-hardware-closeout) and [4C.3D.2B — neutral Serial shortcuts](docs/handoff.md#4c3d2b-hardware-closeout) are complete for the owner-tested scope. [4C.3D.3A — compile-time scene configuration](docs/handoff.md#4c3d3a-hardware-closeout) is complete for the owner-tested scope. [4C.3D.3B — compile-time sparse scene membership](docs/handoff.md#4c3d3b-hardware-closeout) is complete for the owner-tested scope. Next is [4C.3D.4 — persistent device enable/disable](docs/handoff.md#milestone-4c3d4--persistent-device-enabledisable), before frontend work. The [RMT transmitter](docs/handoff.md#rmt-verification-closeout) is complete for the owner-tested scope. Dashboard work, including Resync lights, has not started.
+**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** [4C.3A — transport-aware scheduling and bounded HTTP job retention](docs/handoff.md#4c3a-verification-closeout), [4C.3B — authenticated read-only REST](docs/handoff.md#4c3b-verification-closeout), and [4C.3C — authenticated lighting mutations](docs/handoff.md#4c3c-verification-closeout) are complete for the tested scope only. [4C.3D.2 — stable identities and household labels](docs/handoff.md#4c3d2-hardware-closeout) and [4C.3D.2B — neutral Serial shortcuts](docs/handoff.md#4c3d2b-hardware-closeout) are complete for the owner-tested scope. [4C.3D.3A — compile-time scene configuration](docs/handoff.md#4c3d3a-hardware-closeout) is complete for the owner-tested scope. [4C.3D.3B — compile-time sparse scene membership](docs/handoff.md#4c3d3b-hardware-closeout) is complete for the owner-tested scope. [4C.3D.4 — persistent device enable/disable](docs/handoff.md#4c3d4-hardware-closeout) is complete for the owner-tested scope. The [RMT transmitter](docs/handoff.md#rmt-verification-closeout) is complete for the owner-tested scope. Dashboard work, including Resync lights, has not started.
 
 No repository license has been selected.

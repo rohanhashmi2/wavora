@@ -52,6 +52,8 @@ LightingPlan planExecutableTarget(const DeviceCapabilities& caps, const Estimate
 ExecutionResult CommandService::calibrate(DeviceId id, CalibrationKind kind) {
   const Device* device = findDeviceById(id);
   if (device == nullptr) return {ExecutionStatus::UnknownDevice, PlanStatus::InvalidRequest, 0, {}};
+  if (configurationFault()) return {ExecutionStatus::ConfigurationFault, PlanStatus::InvalidRequest, 0, {}};
+  if (!deviceEnabled(id)) return {ExecutionStatus::DeviceDisabled, PlanStatus::InvalidRequest, 0, {}};
   if (kind != CalibrationKind::Full && kind != CalibrationKind::BrightnessOnly) {
     return rejected(PlanStatus::InvalidRequest);
   }
@@ -103,6 +105,8 @@ bool CommandService::calibrateEndpoint(DeviceId id, Action action, uint8_t steps
 ExecutionResult CommandService::executeTarget(DeviceId id, LightingDimension dimension, int percent) {
   const Device* device = findDeviceById(id);
   if (device == nullptr) return {ExecutionStatus::UnknownDevice, PlanStatus::InvalidRequest, 0, {}};
+  if (configurationFault()) return {ExecutionStatus::ConfigurationFault, PlanStatus::InvalidRequest, 0, {}};
+  if (!deviceEnabled(id)) return {ExecutionStatus::DeviceDisabled, PlanStatus::InvalidRequest, 0, {}};
   ExecutionResult result{ExecutionStatus::Completed, PlanStatus::Ready, 0, {}};
   if (runTarget(*device, dimension, percent, result) && result.sentCount == 0) {
     result.status = ExecutionStatus::AlreadyAtTarget;
@@ -141,6 +145,10 @@ BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, Li
   batch.status = BatchStatus::InvalidRequest;
   if (selection.empty() || (dimension != LightingDimension::Brightness && dimension != LightingDimension::Temperature) ||
       percent < 0 || percent > 100) return batch;
+  if (configurationFault()) {
+    batch.status = BatchStatus::ConfigurationFault;
+    return batch;
+  }
 
   bool eligible = false;
   bool rejectedPlan = false;
@@ -149,6 +157,10 @@ BatchResult CommandService::executeSelectedTargets(DeviceSelection selection, Li
     auto& result = batch.devices[batch.count++];
     result.id = device.id;
     result.status = BatchDeviceStatus::NotAttempted;
+    if (!deviceEnabled(device.id)) {
+      result.status = BatchDeviceStatus::SkippedDisabled;
+      continue;
+    }
     const auto& estimate = *estimatedState(device.id);
     if (estimate.power == EstimatedPower::Off) {
       result.status = BatchDeviceStatus::SkippedOff;
@@ -200,6 +212,10 @@ BatchResult CommandService::setTemperaturePreference(TemperaturePreference tempe
   BatchResult batch{};
   batch.status = BatchStatus::InvalidRequest;
   if (!validTemperaturePreference(temperature) || selection.empty()) return batch;
+  if (configurationFault()) {
+    batch.status = BatchStatus::ConfigurationFault;
+    return batch;
+  }
 
   const auto percent = static_cast<uint8_t>(temperature);
   struct BrightnessSnapshot {
@@ -215,6 +231,10 @@ BatchResult CommandService::setTemperaturePreference(TemperaturePreference tempe
     auto& item = batch.devices[i];
     item.id = device.id;
     item.status = BatchDeviceStatus::NotAttempted;
+    if (!deviceEnabled(device.id)) {
+      item.status = BatchDeviceStatus::SkippedDisabled;
+      continue;
+    }
     const auto& estimate = *estimatedState(device.id);
     if (estimate.power != EstimatedPower::On) {
       item.status = estimate.power == EstimatedPower::Off
@@ -293,6 +313,10 @@ SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temp
   result.status = SceneStatus::InvalidRequest;
   const Scene* scene = findScene(id);
   if (scene == nullptr || !validTemperaturePreference(temperature)) return result;
+  if (configurationFault()) {
+    result.status = SceneStatus::ConfigurationFault;
+    return result;
+  }
   const auto percent = static_cast<uint8_t>(temperature);
   uint8_t brightnessIndices[kDeviceCount]{};
   uint8_t temperatureIndices[kDeviceCount]{};
@@ -306,6 +330,10 @@ SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temp
     if (!target.included) continue;
     result.devices[result.count++] = {device.id, SceneDeviceStatus::NotAttempted,
                                       {ExecutionStatus::Completed, PlanStatus::Ready, 0, {}}};
+    if (!deviceEnabled(device.id)) {
+      result.devices[result.count - 1].status = SceneDeviceStatus::Disabled;
+      continue;
+    }
     const auto ready = [&](Action action) { return resolver_.prepare(device, action).status == PrepareStatus::Ready; };
     if (!target.on) {
       if (!ready(Action::Off)) return result;
@@ -327,9 +355,10 @@ SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temp
     const Device& device = kDevices[i];
     const auto& target = scene->targets[static_cast<size_t>(device.id)];
     if (!target.included) continue;
+    auto& item = result.devices[slot++];
+    if (item.status == SceneDeviceStatus::Disabled) continue;
     // The state store is fixed-size; this view reflects each successful send.
     const auto& estimate = *estimatedState(device.id);
-    auto& item = result.devices[slot++];
     if (target.on ? estimate.power == EstimatedPower::On && estimate.mode == EstimatedMode::Normal &&
                     estimate.brightness == brightnessIndices[i] && estimate.temperature == temperatureIndices[i]
                   : estimate.power == EstimatedPower::Off) {

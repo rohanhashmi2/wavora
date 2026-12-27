@@ -2,6 +2,7 @@
 
 #include "CommandResolver.h"
 #include "DeviceSelection.h"
+#include "DeviceSettings.h"
 #include "LightingPlanner.h"
 #include "RfTransmitter.h"
 #include "Scenes.h"
@@ -9,7 +10,8 @@
 namespace wavora {
 
 enum class CommandStatus : uint8_t {
-  Sent, UnknownDevice, InvalidAction, UnsupportedCommand, CycleUnknown, RadioError
+  Sent, UnknownDevice, InvalidAction, UnsupportedCommand, CycleUnknown, RadioError,
+  DeviceDisabled, ConfigurationFault
 };
 
 struct CommandResult {
@@ -26,7 +28,8 @@ using ContextCommandReporter = void(void* context, const CommandResult& result);
 enum class CalibrationKind : uint8_t { Full, BrightnessOnly };
 
 enum class ExecutionStatus : uint8_t {
-  Completed, AlreadyAtTarget, UnknownDevice, Rejected, CommandFailed, StateChanged
+  Completed, AlreadyAtTarget, UnknownDevice, Rejected, CommandFailed, StateChanged,
+  DeviceDisabled, ConfigurationFault
 };
 
 struct ExecutionResult {
@@ -36,9 +39,11 @@ struct ExecutionResult {
   CommandResult lastCommand;  // Meaningful for CommandFailed.
 };
 
-enum class BatchStatus : uint8_t { InvalidRequest, NoEligibleDevices, PreflightRejected, Completed, Interrupted };
+enum class BatchStatus : uint8_t {
+  InvalidRequest, NoEligibleDevices, PreflightRejected, Completed, Interrupted, ConfigurationFault
+};
 enum class BatchDeviceStatus : uint8_t {
-  NotAttempted, SkippedOff, SkippedUnknownPower, Rejected, AlreadyAtTarget, Completed, Failed
+  NotAttempted, SkippedOff, SkippedUnknownPower, Rejected, AlreadyAtTarget, Completed, Failed, SkippedDisabled
 };
 
 struct BatchDeviceResult {
@@ -53,8 +58,8 @@ struct BatchResult {
   BatchDeviceResult devices[kDeviceCount];  // Selected devices only, in registry order.
 };
 
-enum class SceneStatus : uint8_t { InvalidRequest, Completed, Interrupted };
-enum class SceneDeviceStatus : uint8_t { NotAttempted, Skipped, Completed, Failed };
+enum class SceneStatus : uint8_t { InvalidRequest, Completed, Interrupted, ConfigurationFault };
+enum class SceneDeviceStatus : uint8_t { NotAttempted, Skipped, Completed, Failed, Disabled };
 
 struct SceneDeviceResult {
   DeviceId id;
@@ -76,6 +81,15 @@ class CommandService {
   CommandService(const CommandService&) = delete;
   CommandService& operator=(const CommandService&) = delete;
 
+  void bindStore(DeviceSettingsStore* store) { store_ = store; }
+  void loadSettings();
+  bool deviceEnabled(DeviceId id) const;
+  ConfigurationStatus configurationStatus() const { return configuration_; }
+  bool configurationFault() const { return configuration_ == ConfigurationStatus::Fault; }
+  uint8_t enabledMask() const { return enabledMask_; }
+  SettingsResult setDeviceEnabled(DeviceId id, bool enabled);
+  SettingsResult recoverDisabled();
+
   CommandResult execute(DeviceId id, Action action);
   // Report each result before its inter-device delay. Stop on a radio error.
   void executeAll(Action action, CommandReporter& report);
@@ -95,10 +109,17 @@ class CommandService {
   bool calibrateEndpoint(DeviceId id, Action action, uint8_t steps, ExecutionResult& result);
   bool calibrateTemperature(const Device& device, ExecutionResult& result);
   bool runTarget(const Device& device, LightingDimension dimension, int percent, ExecutionResult& result);
+  bool persistMask(uint8_t mask, SettingsStatus& failure);
+  void applyMask(uint8_t mask);
+  void invalidateDevice(DeviceId id);
+  void latchFault();
 
   CommandResolver resolver_;
   LightingState lighting_;
   TemperaturePreference temperaturePreference_ = TemperaturePreference::Warm;
+  DeviceSettingsStore* store_ = nullptr;
+  uint8_t enabledMask_ = kAllDevicesEnabledMask;
+  ConfigurationStatus configuration_ = ConfigurationStatus::Ok;
 };
 
 }  // namespace wavora

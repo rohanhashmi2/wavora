@@ -14,6 +14,11 @@ void collectGroupCommand(void* context, const CommandResult& command) {
   group.devices[group.count++] = command;
 }
 
+CommandResult faultedCommand(const LightingRequest& request) {
+  const Device* device = findDeviceById(request.deviceId());
+  return {CommandStatus::ConfigurationFault, device, Action::Count, 0, {}};
+}
+
 }  // namespace
 
 LightingRequest LightingRequest::individual(DeviceId id, Action action) {
@@ -72,6 +77,20 @@ LightingRequest LightingRequest::temperature(TemperaturePreference preference, D
   return request;
 }
 
+LightingRequest LightingRequest::setEnabled(DeviceId id, bool enabled) {
+  LightingRequest request;
+  request.kind_ = RequestKind::SetEnabled;
+  request.device_ = id;
+  request.enabled_ = enabled;
+  return request;
+}
+
+LightingRequest LightingRequest::recoverSettings() {
+  LightingRequest request;
+  request.kind_ = RequestKind::RecoverSettings;
+  return request;
+}
+
 bool LightingRequest::valid() const {
   switch (kind_) {
     case RequestKind::Individual: return findDeviceById(device_) && isValidAction(action_);
@@ -85,6 +104,8 @@ bool LightingRequest::valid() const {
     case RequestKind::TemperaturePreference:
       return !selection_.empty() && (temperature_ == TemperaturePreference::Warm ||
           temperature_ == TemperaturePreference::Neutral || temperature_ == TemperaturePreference::Cool);
+    case RequestKind::SetEnabled: return findDeviceById(device_) != nullptr;
+    case RequestKind::RecoverSettings: return true;
     default: return false;
   }
 }
@@ -95,7 +116,8 @@ bool LightingRequest::sameAs(const LightingRequest& other) const {
   return kind_ == other.kind_ && device_ == other.device_ && action_ == other.action_ &&
          calibration_ == other.calibration_ && dimension_ == other.dimension_ &&
          selection_ == other.selection_ && scene_ == other.scene_ &&
-         temperature_ == other.temperature_ && percent_ == other.percent_;
+         temperature_ == other.temperature_ && percent_ == other.percent_ &&
+         enabled_ == other.enabled_;
 }
 
 const CommandResult* LightingOutcome::individual() const {
@@ -119,11 +141,23 @@ const SceneResult* LightingOutcome::scene() const {
   return kind_ == RequestKind::Scene ? &data_.scene : nullptr;
 }
 
+const SettingsResult* LightingOutcome::settings() const {
+  return kind_ == RequestKind::SetEnabled || kind_ == RequestKind::RecoverSettings ? &data_.settings : nullptr;
+}
+
 bool LightingOutcome::succeeded() const {
   if (const auto* result = individual()) return result->status == CommandStatus::Sent;
   if (const auto* result = group()) {
+    if (result->count == 0) return false;
+    if (result->count == 1 && result->devices[0].status != CommandStatus::Sent &&
+        result->devices[0].status != CommandStatus::DeviceDisabled) {
+      return false;
+    }
     if (result->count != kDeviceCount) return false;
-    for (const auto& device : result->devices) if (device.status != CommandStatus::Sent) return false;
+    for (size_t i = 0; i < result->count; ++i) {
+      const auto status = result->devices[i].status;
+      if (status != CommandStatus::Sent && status != CommandStatus::DeviceDisabled) return false;
+    }
     return true;
   }
   if (const auto* result = execution()) {
@@ -133,6 +167,9 @@ bool LightingOutcome::succeeded() const {
     return result->status == BatchStatus::Completed || result->status == BatchStatus::NoEligibleDevices;
   }
   if (const auto* result = scene()) return result->status == SceneStatus::Completed;
+  if (const auto* result = settings()) {
+    return result->status == SettingsStatus::Completed || result->status == SettingsStatus::NoOp;
+  }
   return false;
 }
 
@@ -141,6 +178,7 @@ LightingOutcome executeLightingRequest(CommandService& service, const LightingRe
 
   switch (request.kind_) {
     case RequestKind::Individual:
+      if (service.configurationFault()) return LightingOutcome(faultedCommand(request));
       return LightingOutcome(service.execute(request.device_, request.action_));
     case RequestKind::All: {
       GroupCommandResult result{};
@@ -158,6 +196,10 @@ LightingOutcome executeLightingRequest(CommandService& service, const LightingRe
       return LightingOutcome(service.activateScene(request.scene_));
     case RequestKind::TemperaturePreference:
       return LightingOutcome(request.kind_, service.setTemperaturePreference(request.temperature_, request.selection_));
+    case RequestKind::SetEnabled:
+      return LightingOutcome(request.kind_, service.setDeviceEnabled(request.device_, request.enabled_));
+    case RequestKind::RecoverSettings:
+      return LightingOutcome(request.kind_, service.recoverDisabled());
     default: return {};
   }
 }

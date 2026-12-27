@@ -10,7 +10,7 @@ import tempfile
 
 MODULES = (
     "Actions", "CommandResolver", "CommandService", "Devices", "LightingExecution",
-    "LightingPlanner", "LightingState", "Scenes",
+    "LightingPlanner", "LightingState", "Scenes", "DeviceSettings",
 )
 
 

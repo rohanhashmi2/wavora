@@ -63,6 +63,20 @@ SerialLine parseExtended(const uint8_t* cursor, const uint8_t* end) {
     else return invalid;
     return {SerialLineKind::Admin, 0, static_cast<char>(operation), 0};
   }
+  if (matches(verb, "devices")) {
+    if (cursor == end) return {SerialLineKind::Devices, 0, 0, 0};
+    const Token recover = takeToken(cursor, end);
+    const Token confirm = takeToken(cursor, end);
+    if (!matches(recover, "recover") || !matches(confirm, "confirm") || cursor != end) return invalid;
+    return {SerialLineKind::RecoverSettings, 0, 0, 0};
+  }
+  if (matches(verb, "enable") || matches(verb, "disable")) {
+    const Token key = takeToken(cursor, end);
+    if (key.size != 1 || cursor != end) return invalid;
+    const char device = lowercase(*key.start);
+    if (findDeviceBySerialKey(device) == nullptr) return invalid;
+    return {matches(verb, "enable") ? SerialLineKind::Enable : SerialLineKind::Disable, device, 0, 0};
+  }
   if (matches(verb, "scene")) {
     const Token key = takeToken(cursor, end);
     if (cursor != end) return invalid;

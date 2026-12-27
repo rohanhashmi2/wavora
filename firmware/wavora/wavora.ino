@@ -53,6 +53,12 @@ void reportCommand(const wavora::CommandResult& result) {
     case CommandStatus::RadioError:
       reportRadioError(result.radio);
       return;
+    case CommandStatus::DeviceDisabled:
+      Serial.printf("%s disabled; no RF sent.\n", deviceDisplayName(result.device->id));
+      return;
+    case CommandStatus::ConfigurationFault:
+      Serial.println("Device settings unavailable; no RF sent.");
+      return;
   }
 }
 
@@ -77,6 +83,8 @@ void printMenu() {
   Serial.println("n = Night light");
 
   Serial.println("\nExamples: 11, 10, 2+, 3-, 4w, a0");
+  Serial.println("enable 1 / disable 1 = Persist lamp availability");
+  Serial.println("devices = Show enable flags");
   Serial.println("m = Show menu");
   Serial.println("=====================");
 }
@@ -118,7 +126,12 @@ static void reportState(const wavora::Device& device) {
     : state.power == EstimatedPower::Off ? "estimated off" : "unknown";
   const char* mode = state.mode == EstimatedMode::Normal ? "estimated normal"
     : state.mode == EstimatedMode::Night ? "estimated night" : "unknown";
-  Serial.printf("%s state (not acknowledged)\nPower: %s\nMode: %s\n", deviceDisplayName(device.id), power, mode);
+  const bool fault = status.snapshot.configuration == wavora::ConfigurationStatus::Fault;
+  Serial.printf("%s state (not acknowledged)\n", deviceDisplayName(device.id));
+  if (!status.snapshot.settingsReady) Serial.println("Enabled: unavailable.");
+  else if (fault) Serial.println("Enabled: unavailable; configuration fault.");
+  else Serial.printf("Enabled: %s\n", status.snapshot.enabled[static_cast<size_t>(device.id)] ? "yes" : "no");
+  Serial.printf("Power: %s\nMode: %s\n", power, mode);
   reportLevel("Brightness", state.brightness, device.capabilities.brightnessLevels);
   reportLevel("Temperature", state.temperature, device.capabilities.temperatureLevels);
 }
@@ -156,6 +169,12 @@ static void reportExecution(const char* operation, const wavora::ExecutionResult
     case ExecutionStatus::StateChanged:
       Serial.printf("%s stopped: estimate no longer matches the sequence.\n", operation);
       break;
+    case ExecutionStatus::DeviceDisabled:
+      Serial.printf("%s refused: device disabled; no RF sent.\n", operation);
+      break;
+    case ExecutionStatus::ConfigurationFault:
+      Serial.printf("%s refused: device settings unavailable; no RF sent.\n", operation);
+      break;
   }
 }
 
@@ -167,6 +186,7 @@ static void reportBatchDevices(const wavora::BatchResult& batch, const char* ope
       case BatchDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
       case BatchDeviceStatus::SkippedOff: Serial.println("skipped; estimated off."); break;
       case BatchDeviceStatus::SkippedUnknownPower: Serial.println("skipped; power unknown."); break;
+      case BatchDeviceStatus::SkippedDisabled: Serial.println("skipped; disabled."); break;
       case BatchDeviceStatus::AlreadyAtTarget: Serial.println("already at estimated target; no command sent."); break;
       case BatchDeviceStatus::Rejected:
       case BatchDeviceStatus::Completed:
@@ -184,6 +204,9 @@ static void reportBatch(const wavora::BatchResult& batch) {
     case BatchStatus::PreflightRejected: Serial.println("Selected target refused in preflight; no commands sent."); break;
     case BatchStatus::Completed: Serial.println("Selected target complete (estimated; not acknowledged)."); break;
     case BatchStatus::Interrupted: Serial.println("Selected target interrupted; remaining commands stopped."); break;
+    case BatchStatus::ConfigurationFault:
+      Serial.println("Selected target refused: device settings unavailable; no RF sent.");
+      break;
   }
   reportBatchDevices(batch, "Target");
 }
@@ -202,6 +225,9 @@ static void reportTemperatureResult(const BatchResult& batch, TemperaturePrefere
     case BatchStatus::PreflightRejected: Serial.println("Temperature refused in preflight; no commands sent."); break;
     case BatchStatus::Completed: Serial.println("Temperature request complete (estimated; not acknowledged)."); break;
     case BatchStatus::Interrupted: Serial.println("Temperature request interrupted; lamps may differ from preference."); break;
+    case BatchStatus::ConfigurationFault:
+      Serial.println("Temperature request refused: device settings unavailable; no RF sent.");
+      break;
   }
   reportBatchDevices(batch, "Temperature");
   reportTemperaturePreference(preference);
@@ -263,6 +289,10 @@ static void reportScene(wavora::SceneId id, const SceneResult& result) {
     Serial.println("Invalid scene request.");
     return;
   }
+  if (result.status == SceneStatus::ConfigurationFault) {
+    Serial.println("Scene refused: device settings unavailable; no RF sent.");
+    return;
+  }
   Serial.printf("Scene %s %s.\n", findScene(id)->name,
                 result.status == SceneStatus::Completed ? "complete (estimated; not acknowledged)" : "interrupted");
   for (size_t i = 0; i < result.count; ++i) {
@@ -271,6 +301,7 @@ static void reportScene(wavora::SceneId id, const SceneResult& result) {
     switch (device.status) {
       case SceneDeviceStatus::Skipped: Serial.println("skipped; estimated at scene target."); break;
       case SceneDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
+      case SceneDeviceStatus::Disabled: Serial.println("excluded; disabled."); break;
       case SceneDeviceStatus::Completed:
       case SceneDeviceStatus::Failed:
         reportExecution("Scene target", device.execution);
@@ -391,6 +422,40 @@ static void reportFinished(const FinishedRequest& finished) {
     case RequestKind::SelectedTargets: reportBatch(*outcome.batch()); break;
     case RequestKind::Scene: reportScene(finished.request.sceneId(), *outcome.scene()); break;
     case RequestKind::TemperaturePreference: reportTemperatureResult(*outcome.batch(), finished.preference); break;
+    case RequestKind::SetEnabled:
+    case RequestKind::RecoverSettings: {
+      const auto& settings = *outcome.settings();
+      switch (settings.status) {
+        case SettingsStatus::Completed:
+          if (finished.request.kind() == RequestKind::RecoverSettings) {
+            Serial.println("Device settings recovered; all lamps disabled. Re-enable lamps explicitly.");
+          } else {
+            Serial.printf("%s %s; estimates unknown; no RF sent.\n",
+                          deviceDisplayName(settings.device), settings.enabled ? "enabled" : "disabled");
+          }
+          break;
+        case SettingsStatus::NoOp:
+          Serial.printf("%s already %s; no RF sent.\n",
+                        deviceDisplayName(settings.device), settings.enabled ? "enabled" : "disabled");
+          break;
+        case SettingsStatus::ConfigurationFault:
+          Serial.println("Device settings change refused: configuration fault.");
+          break;
+        case SettingsStatus::StorageUnchanged:
+          Serial.println("Device settings not saved; previous settings unchanged.");
+          break;
+        case SettingsStatus::StorageAmbiguous:
+          Serial.println("Device settings save outcome uncertain; configuration fault latched.");
+          break;
+        case SettingsStatus::RecoveryNotAllowed:
+          Serial.println("Device settings recovery is not available.");
+          break;
+        case SettingsStatus::InvalidRequest:
+          Serial.println("Invalid device settings request.");
+          break;
+      }
+      break;
+    }
     case RequestKind::Invalid: break;
   }
 }
@@ -436,6 +501,36 @@ static void handleSerialLine(const SerialLine& line) {
       return;
     case SerialLineKind::Admin:
       startAdminCommand(static_cast<admin::Operation>(line.action));
+      return;
+    case SerialLineKind::Enable:
+    case SerialLineKind::Disable: {
+      const Device* light = findDeviceBySerialKey(line.device);
+      if (light == nullptr) {
+        Serial.println("Unknown device.");
+        return;
+      }
+      submitRequest(LightingRequest::setEnabled(light->id, line.kind == SerialLineKind::Enable));
+      return;
+    }
+    case SerialLineKind::Devices: {
+      const auto status = worker.status();
+      reportSnapshot(status);
+      if (!status.snapshot.settingsReady) {
+        Serial.println("Device settings: unavailable.");
+      } else if (status.snapshot.configuration == wavora::ConfigurationStatus::Fault) {
+        Serial.println("Device settings: configuration fault. Lighting RF is blocked.");
+        Serial.println("Recover over USB with: devices recover confirm");
+      } else {
+        Serial.println("Device settings: ok.");
+        for (const auto& device : kDevices) {
+          Serial.printf("%s: %s\n", deviceDisplayName(device.id),
+                        status.snapshot.enabled[static_cast<size_t>(device.id)] ? "enabled" : "disabled");
+        }
+      }
+      return;
+    }
+    case SerialLineKind::RecoverSettings:
+      submitRequest(LightingRequest::recoverSettings());
       return;
     case SerialLineKind::SetTemperaturePreference:
       submitRequest(LightingRequest::temperature(line.temperature, line.selection));

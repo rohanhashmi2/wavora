@@ -88,14 +88,24 @@ void nativeRange(JsonWriter& json, uint8_t count) {
 
 const char* commandStatus(CommandStatus status) {
   static const char* const names[] = {
-    "sent", "unknown_device", "invalid_action", "unsupported_command", "cycle_unknown", "radio_error"
+    "sent", "unknown_device", "invalid_action", "unsupported_command", "cycle_unknown", "radio_error",
+    "device_disabled", "configuration_fault"
   };
   return nameOf(status, names);
 }
 
 const char* executionStatus(ExecutionStatus status) {
   static const char* const names[] = {
-    "completed", "already_at_target", "unknown_device", "rejected", "command_failed", "state_changed"
+    "completed", "already_at_target", "unknown_device", "rejected", "command_failed", "state_changed",
+    "device_disabled", "configuration_fault"
+  };
+  return nameOf(status, names);
+}
+
+const char* settingsStatus(SettingsStatus status) {
+  static const char* const names[] = {
+    "completed", "no_op", "invalid_request", "configuration_fault", "storage_unchanged",
+    "storage_ambiguous", "recovery_not_allowed"
   };
   return nameOf(status, names);
 }
@@ -150,10 +160,12 @@ void terminalResult(JsonWriter& json, const FinishedRequest& job) {
     radioFailure(json, *item);
     json.raw("}");
   } else if (const auto* group = outcome.group()) {
+    const bool fault = group->count == 1 && group->devices[0].status == CommandStatus::ConfigurationFault;
     bool preflight = group->count == 1 && group->devices[0].status != CommandStatus::Sent &&
-                     group->devices[0].status != CommandStatus::RadioError;
+                     group->devices[0].status != CommandStatus::RadioError &&
+                     group->devices[0].status != CommandStatus::DeviceDisabled && !fault;
     resultStart(json, "all", job.state == RequestState::Completed ? "completed" :
-                preflight ? "preflight_rejected" : "interrupted");
+                fault ? "configuration_fault" : preflight ? "preflight_rejected" : "interrupted");
     for (size_t i = 0; i < kDeviceCount; ++i) {
       if (i) json.raw(",");
       const auto id = kDevices[i].id;
@@ -174,10 +186,12 @@ void terminalResult(JsonWriter& json, const FinishedRequest& job) {
     json.raw("}");
   } else if (const auto* batch = outcome.batch()) {
     static const char* const statuses[] = {
-      "invalid_request", "no_eligible_devices", "preflight_rejected", "completed", "interrupted"
+      "invalid_request", "no_eligible_devices", "preflight_rejected", "completed", "interrupted",
+      "configuration_fault"
     };
     static const char* const deviceStatuses[] = {
-      "not_attempted", "skipped_off", "skipped_unknown_power", "rejected", "already_at_target", "completed", "failed"
+      "not_attempted", "skipped_off", "skipped_unknown_power", "rejected", "already_at_target", "completed", "failed",
+      "skipped_disabled"
     };
     resultStart(json, job.request.kind() == RequestKind::SelectedTargets ? "selected_targets" :
                 "temperature_preference", nameOf(batch->status, statuses));
@@ -190,10 +204,10 @@ void terminalResult(JsonWriter& json, const FinishedRequest& job) {
       json.raw("}");
     }
   } else if (const auto* scene = outcome.scene()) {
-    static const char* const statuses[] = {"invalid_request", "completed", "interrupted"};
-    static const char* const deviceStatuses[] = {"not_attempted", "skipped", "completed", "failed"};
+    static const char* const statuses[] = {"invalid_request", "completed", "interrupted", "configuration_fault"};
+    static const char* const deviceStatuses[] = {"not_attempted", "skipped", "completed", "failed", "disabled"};
     resultStart(json, "scene", nameOf(scene->status, statuses));
-    if (scene->status != SceneStatus::InvalidRequest) {
+    if (scene->status != SceneStatus::InvalidRequest && scene->status != SceneStatus::ConfigurationFault) {
       for (size_t i = 0; i < scene->count; ++i) {
         if (i) json.raw(",");
         const auto& entry = scene->devices[i];
@@ -203,6 +217,17 @@ void terminalResult(JsonWriter& json, const FinishedRequest& job) {
         }
         json.raw("}");
       }
+    }
+  } else if (const auto* settings = outcome.settings()) {
+    resultStart(json, job.request.kind() == RequestKind::RecoverSettings ? "device_recovery" : "device_enabled",
+                settingsStatus(settings->status));
+    if (job.request.kind() == RequestKind::SetEnabled) {
+      deviceResult(json, settings->device, settingsStatus(settings->status));
+      json.raw(",\"enabled\":");
+      json.boolean(settings->enabled);
+      json.raw(",\"estimatesInvalidated\":");
+      json.boolean(settings->estimatesInvalidated);
+      json.raw("}");
     }
   } else {
     resultStart(json, "unknown", "unknown");
@@ -285,8 +310,19 @@ const char* jobStateName(HttpJobState state) {
   return nameOf(state, names);
 }
 
-void writeDevices(JsonWriter& json) {
-  json.raw("{\"devices\":[");
+const char* configurationName(const LightingSnapshot& snapshot) {
+  if (!snapshot.settingsReady) return "unavailable";
+  return snapshot.configuration == ConfigurationStatus::Fault ? "fault" : "ok";
+}
+
+bool flagsAuthoritative(const LightingSnapshot& snapshot) {
+  return snapshot.settingsReady && snapshot.configuration != ConfigurationStatus::Fault;
+}
+
+void writeDevices(JsonWriter& json, const LightingReadView& state) {
+  json.raw("{\"configuration\":");
+  json.string(configurationName(state.snapshot));
+  json.raw(",\"devices\":[");
   for (size_t i = 0; i < kDeviceCount; ++i) {
     if (i) json.raw(",");
     const auto& device = kDevices[i];
@@ -295,6 +331,9 @@ void writeDevices(JsonWriter& json) {
     json.string(deviceKey(device.id));
     json.raw(",\"name\":");
     json.string(deviceDisplayName(device.id));
+    json.raw(",\"enabled\":");
+    if (!flagsAuthoritative(state.snapshot)) json.raw("null");
+    else json.boolean(state.snapshot.enabled[static_cast<size_t>(device.id)]);
     json.raw(",\"capabilities\":{\"power\":true,\"relativeBrightness\":");
     json.boolean(caps.relativeBrightness);
     json.raw(",\"relativeTemperature\":");
@@ -358,6 +397,8 @@ void writeLighting(JsonWriter& json, const LightingReadView& state) {
   const auto preference = state.snapshot.preference;
   json.string(preference == TemperaturePreference::Warm ? "warm" :
               preference == TemperaturePreference::Neutral ? "neutral" : "cool");
+  json.raw(",\"configuration\":");
+  json.string(configurationName(state.snapshot));
   json.raw(",\"devices\":[");
   for (size_t i = 0; i < kDeviceCount; ++i) {
     if (i) json.raw(",");
@@ -365,6 +406,9 @@ void writeLighting(JsonWriter& json, const LightingReadView& state) {
     const auto& estimateState = state.snapshot.devices[static_cast<size_t>(device.id)];
     json.raw("{\"id\":");
     json.string(deviceKey(device.id));
+    json.raw(",\"enabled\":");
+    if (!flagsAuthoritative(state.snapshot)) json.raw("null");
+    else json.boolean(state.snapshot.enabled[static_cast<size_t>(device.id)]);
     json.raw(",\"power\":");
     estimate(json, power(estimateState.power));
     json.raw(",\"mode\":");

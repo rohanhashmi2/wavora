@@ -66,10 +66,18 @@ struct CC1101 {
 """
 
 CASES = {
-    "init-begin": ("Radio error: -10", "Radio unavailable", "Unknown action."),
-    "init-ook": ("Radio error: -11", "Radio unavailable", "Unknown action."),
-    "init-power": ("Radio error: -12", "Radio cleanup error: -90", "Radio unavailable"),
-    "init-standby": ("Radio error: -13", "Radio unavailable", "Unknown action."),
+    "init-begin": ("Radio error: -10", "Radio unavailable", "Unknown action.",
+                   "Corner Right disabled; estimates unknown; no RF sent.", "Device settings: ok.",
+                   "Corner Right: disabled", "Enabled: no"),
+    "init-ook": ("Radio error: -11", "Radio unavailable", "Unknown action.",
+                 "Corner Right disabled; estimates unknown; no RF sent.", "Device settings: ok.",
+                 "Corner Right: disabled", "Enabled: no"),
+    "init-power": ("Radio error: -12", "Radio cleanup error: -90", "Radio unavailable",
+                   "Corner Right disabled; estimates unknown; no RF sent.", "Device settings: ok.",
+                   "Corner Right: disabled", "Enabled: no"),
+    "init-standby": ("Radio error: -13", "Radio unavailable", "Unknown action.",
+                     "Corner Right disabled; estimates unknown; no RF sent.", "Device settings: ok.",
+                     "Corner Right: disabled", "Enabled: no"),
     "pre-standby": (),
     "pre-frequency": (),
     "pre-direct": (),
@@ -126,6 +134,7 @@ SERIAL_CASES = {
     "serial-worker": (
         "Request 1 accepted.",
         "Last published snapshot (through request 0); request 1 in progress.",
+        "Enabled: yes",
         "Power: unknown",
         "Last published snapshot (through request 0); request 1 in progress.",
         "Selected temperature preference: Warm",
@@ -163,7 +172,7 @@ SERIAL_CASES = {
             "Lighting worker: unavailable; worker initialization failed.",
             "Request rejected: lighting worker unavailable.",
             "Active: none.", "Retained results: 0/4.",
-            "Power: unknown", "Selected temperature preference: Warm",
+            "Enabled: unavailable.", "Power: unknown", "Selected temperature preference: Warm",
         )
         for case in ("serial-task-create-failed", "serial-mutex-create-failed")
     },
@@ -209,6 +218,7 @@ LIGHTING_CASES = {
     "serial-lighting": (
         "Enter a two-character command.",
         "Corner Right state (not acknowledged)",
+        "Enabled: yes",
         "Power: unknown",
         "Calibration refused: device is not estimated on.",
         "Corner Right -> ON | 0x98CA41",
@@ -327,7 +337,7 @@ NETWORK_INCOMPLETE = {"net-incomplete": NETWORK_DISABLED["net-disabled"]}
 NETWORK_CONFIGURED = {
     "net-connected": (
         "Wi-Fi: starting station.", "Wi-Fi: connecting.", "Request 1 accepted.", "Wi-Fi: connecting.",
-        "Lighting worker: ready.", "Active: 1.", "request 1 in progress.", "Power: unknown",
+        "Lighting worker: ready.", "Active: 1.", "request 1 in progress.", "Enabled: yes", "Power: unknown",
         "Selected temperature preference: Warm", "Request 1 completed.", "Corner Right -> ON | 0x98CA41",
         "Power: estimated on", "Wi-Fi: connected.", "Local IPv4: 192.0.2.10",
         "Signal: -47 dBm", "mDNS: wavora.local — available (registered locally).",

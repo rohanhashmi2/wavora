@@ -5,7 +5,7 @@
 namespace wavora {
 namespace web {
 
-enum class MutationKind : uint8_t { None, Action, Target, Targets, Power, Scene, Preference, Calibration };
+enum class MutationKind : uint8_t { None, Action, Target, Targets, Power, Scene, Preference, Calibration, Enabled };
 
 struct MutationRoute {
   MutationKind kind;

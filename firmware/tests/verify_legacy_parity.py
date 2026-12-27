@@ -263,6 +263,11 @@ def main():
                     continue
                 elif line.startswith("serial: Request ") and not legacy:
                     continue
+                elif not legacy and line in (
+                    "serial: enable 1 / disable 1 = Persist lamp availability",
+                    "serial: devices = Show enable flags",
+                ):
+                    continue
                 elif line.startswith(("baud ", "ms ", "us ", "write ", "mode ", "radio ", "spi ", "module ")):
                     events.append(line)
                 else:

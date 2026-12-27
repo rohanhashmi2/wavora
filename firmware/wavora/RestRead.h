@@ -36,7 +36,7 @@ constexpr size_t kJobIdLength = 25;
 void encodeJobId(HttpJobId id, char (&text)[kJobIdLength + 1]);
 const char* jobStateName(HttpJobState state);
 
-void writeDevices(JsonWriter& json);
+void writeDevices(JsonWriter& json, const LightingReadView& state);
 void writeScenes(JsonWriter& json);
 void writeLighting(JsonWriter& json, const LightingReadView& state);
 void writeJobs(JsonWriter& json, const HttpJobsView& view);

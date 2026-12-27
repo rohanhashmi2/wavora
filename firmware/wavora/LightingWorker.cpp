@@ -1,4 +1,5 @@
 #include "LightingWorker.h"
+#include "DeviceSettings.h"
 
 #include <Arduino.h>
 
@@ -153,12 +154,27 @@ void LightingWorker::entry(void* context) {
   static_cast<LightingWorker*>(context)->run();
 }
 
+void publishSnapshot(LightingSnapshot& snapshot, CommandService& service, RequestId lastFinished) {
+  for (const auto& device : kDevices) {
+    const auto index = static_cast<size_t>(device.id);
+    snapshot.devices[index] = *service.estimatedState(device.id);
+    snapshot.enabled[index] = service.deviceEnabled(device.id);
+  }
+  snapshot.configuration = service.configurationStatus();
+  snapshot.settingsReady = true;
+  snapshot.preference = service.temperaturePreference();
+  snapshot.lastFinished = lastFinished;
+}
+
 void LightingWorker::run() {
   CommandService service;
+  service.bindStore(&deviceSettingsStore());
+  service.loadSettings();
   const auto radio = rf::begin();
   const auto initialHeadroom = uxTaskGetStackHighWaterMark(nullptr);
   {
     const Lock lock(mutex_);
+    publishSnapshot(published_.snapshot, service, kNoRequest);
     published_.radioInit = radio;
     published_.health = radio.outcome == RadioOutcome::Ready ? WorkerHealth::Ready : WorkerHealth::RadioInitFailed;
     published_.stackHeadroom = initialHeadroom;
@@ -181,11 +197,7 @@ void LightingWorker::run() {
 
     const auto outcome = executeLightingRequest(service, work.request);
     LightingSnapshot snapshot;
-    for (const auto& device : kDevices) {
-      snapshot.devices[static_cast<size_t>(device.id)] = *service.estimatedState(device.id);
-    }
-    snapshot.preference = service.temperaturePreference();
-    snapshot.lastFinished = work.id;
+    publishSnapshot(snapshot, service, work.id);
     const auto headroom = uxTaskGetStackHighWaterMark(nullptr);
     {
       const Lock lock(mutex_);

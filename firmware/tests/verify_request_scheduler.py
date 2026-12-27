@@ -20,6 +20,7 @@ def main():
     modules = (
         "Actions", "CommandResolver", "CommandService", "Devices", "LightingExecution",
         "LightingPlanner", "LightingRequests", "LightingState", "RequestScheduler", "Scenes",
+        "DeviceSettings",
     )
     with tempfile.TemporaryDirectory(prefix="wavora-scheduler-") as directory:
         work = Path(directory)

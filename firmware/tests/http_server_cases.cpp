@@ -424,6 +424,16 @@ void restSchema() {
   provisioned = true;
   const auto cookie = logIn(1);
   lighting.boot = kBoot;
+  assert(!lighting.snapshot.settingsReady);
+  const auto pendingDevices = restGet("/api/v1/devices", cookie, "200 OK").body;
+  const auto pendingState = restGet("/api/v1/state", cookie, "200 OK").body;
+  assert(pendingDevices.find("\"configuration\":\"unavailable\"") != std::string::npos);
+  assert(pendingState.find("\"configuration\":\"unavailable\"") != std::string::npos);
+  assert(pendingDevices.find("\"enabled\":null") != std::string::npos);
+  assert(pendingState.find("\"enabled\":null") != std::string::npos);
+  assert(pendingDevices.find("\"enabled\":true") == std::string::npos);
+  assert(pendingState.find("\"configuration\":\"ok\"") == std::string::npos);
+  lighting.snapshot.settingsReady = true;
   const auto devices = restGet("/api/v1/devices", cookie, "200 OK");
   assert(devices.chunkCalls > 1);
   emit("devices", devices.body);
@@ -568,6 +578,24 @@ void finishMock(const ScheduledRequest& work) {
                           service.temperaturePreference(), mock::now * 1000));
 }
 
+void publishLightingFromService() {
+  lighting.snapshot.settingsReady = true;
+  lighting.snapshot.configuration = service.configurationStatus();
+  lighting.snapshot.preference = service.temperaturePreference();
+  for (const auto& device : kDevices) {
+    const auto index = static_cast<size_t>(device.id);
+    lighting.snapshot.devices[index] = *service.estimatedState(device.id);
+    lighting.snapshot.enabled[index] = service.deviceEnabled(device.id);
+  }
+}
+
+class FakeSettingsStore final : public DeviceSettingsStore {
+ public:
+  SettingsRead read(uint8_t*, size_t&) override { return SettingsRead::Missing; }
+  SettingsWrite write(const uint8_t*, size_t) override { return writeResult; }
+  SettingsWrite writeResult = SettingsWrite::Saved;
+};
+
 void restSparse() {
   provisioned = true;
   const auto cookie = logIn(1);
@@ -634,6 +662,82 @@ void mutationRoutes() {
   }
   assert(service.temperaturePreference() == TemperaturePreference::Neutral);
   for (const auto& item : kDevices) assert(service.estimatedState(item.id)->power == EstimatedPower::Off);
+}
+
+void mutationEnabled() {
+  provisioned = true;
+  scheduler.setBootEpoch(kBoot);
+  const auto cookie = logIn(1);
+  const auto csrf = sessionGet(cookie, "200 OK");
+  publishLightingFromService();
+  auto reject = [&](const char* path, const char* body) {
+    auto req = mutation(path, body, cookie, csrf.c_str());
+    postMutation(req, "400 Bad Request");
+  };
+  reject("/api/v1/devices/light-01/enabled", "{\"enabled\":1}");
+  reject("/api/v1/devices/light-01/enabled", "{\"enabled\":\"false\"}");
+  reject("/api/v1/devices/recovery", "{\"confirm\":true}");
+  reject("/api/v1/devices/recover", "{\"confirm\":true}");
+  reject("/api/v1/recovery", "{\"confirm\":true}");
+  auto denied = mutation("/api/v1/devices/light-01/enabled", "{\"enabled\":false}", cookie, nullptr);
+  postMutation(denied, "403 Forbidden");
+
+  const auto before = rfSends;
+  auto disable = mutation("/api/v1/devices/light-01/enabled", "{\"enabled\":false}", cookie, csrf.c_str(), kKeyA);
+  postMutation(disable, "202 Accepted");
+  auto conflict = mutation("/api/v1/devices/light-01/enabled", "{\"enabled\":true}", cookie, csrf.c_str(), kKeyA);
+  postMutation(conflict, "409 Conflict");
+  assert(rfSends == before);
+  ScheduledRequest work{};
+  startMock(work, 1, RequestOrigin::Http);
+  assert(work.request.kind() == RequestKind::SetEnabled && !work.request.enabled());
+  finishMock(work);
+  publishLightingFromService();
+  assert(rfSends == before);
+  assert(!service.deviceEnabled(DeviceId::Light01));
+  const auto disabled = restGet(disable.location.c_str(), cookie, "200 OK").body;
+  assert(disabled.find("\"kind\":\"device_enabled\"") != std::string::npos);
+  assert(disabled.find("\"status\":\"completed\"") != std::string::npos);
+  const auto disabledState = restGet("/api/v1/state", cookie, "200 OK").body;
+  assert(disabledState.find("\"id\":\"light-01\",\"enabled\":false") != std::string::npos);
+  assert(disabledState.find("\"configuration\":\"ok\"") != std::string::npos);
+
+  auto on = mutation("/api/v1/devices/light-01/actions", kOn, cookie, csrf.c_str(), kKeyB);
+  postMutation(on, "202 Accepted");
+  startMock(work, 2, RequestOrigin::Http);
+  finishMock(work);
+  assert(rfSends == before);
+  const auto rejected = restGet(on.location.c_str(), cookie, "200 OK").body;
+  assert(rejected.find("\"status\":\"failed\"") != std::string::npos);
+  assert(rejected.find("device_disabled") != std::string::npos);
+
+  auto enable = mutation("/api/v1/devices/light-01/enabled", "{\"enabled\":true}", cookie, csrf.c_str(), kKeyC);
+  postMutation(enable, "202 Accepted");
+  startMock(work, 3, RequestOrigin::Http);
+  finishMock(work);
+  publishLightingFromService();
+  assert(rfSends == before);
+  assert(service.deviceEnabled(DeviceId::Light01));
+  assert(service.estimatedState(DeviceId::Light01)->power == EstimatedPower::Unknown);
+  const auto enabledState = restGet("/api/v1/state", cookie, "200 OK").body;
+  assert(enabledState.find("\"id\":\"light-01\",\"enabled\":true") != std::string::npos);
+
+  FakeSettingsStore store;
+  service.bindStore(&store);
+  store.writeResult = SettingsWrite::Unchanged;
+  constexpr char kKeyD[] = "44444444444444444444444444444444";
+  auto failed = mutation("/api/v1/devices/light-02/enabled", "{\"enabled\":false}", cookie, csrf.c_str(), kKeyD);
+  postMutation(failed, "202 Accepted");
+  startMock(work, 4, RequestOrigin::Http);
+  finishMock(work);
+  publishLightingFromService();
+  assert(service.deviceEnabled(DeviceId::Light02) && !service.configurationFault());
+  const auto failedJob = restGet(failed.location.c_str(), cookie, "200 OK").body;
+  assert(failedJob.find("\"status\":\"failed\"") != std::string::npos);
+  assert(failedJob.find("storage_unchanged") != std::string::npos);
+  assert(failedJob.find("\"status\":\"completed\"") == std::string::npos);
+  const auto failedState = restGet("/api/v1/state", cookie, "200 OK").body;
+  assert(failedState.find("\"id\":\"light-02\",\"enabled\":true") != std::string::npos);
 }
 
 void mutationDenied() {
@@ -1131,6 +1235,7 @@ int main(int argc, char** argv) {
     else if (scenario == "mutation-denied") mutationDenied();
     else if (scenario == "mutation-jobs") mutationJobs();
     else if (scenario == "mutation-sparse") mutationSparse();
+    else if (scenario == "mutation-enabled") mutationEnabled();
     else assert(false);
   } else if (scenario.find("rest-") == 0) {
     poll(WifiState::Connected, 4);

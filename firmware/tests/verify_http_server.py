@@ -23,7 +23,7 @@ def main():
             "error-route-failure", "stop-failure", "registration-cleanup-failure",
             "auth", "expiry", "capacity", "limits", "malformed", "credential-races", "client-disconnect",
             "rest-auth", "rest-schema", "rest-jobs",
-            "mutation-routes", "mutation-denied", "mutation-jobs",
+            "mutation-routes", "mutation-denied", "mutation-jobs", "mutation-enabled",
         )),
         ("absent", None, ("disabled",)),
         ("ssid-only", '#define SECRET_SSID "mock"\n', ("disabled",)),
@@ -39,9 +39,10 @@ def main():
         # never consulted through the compiler's quoted-include search.
         for name in ("HttpServer.cpp", "HttpServer.h", "WifiManager.h", "DiscoveryManager.h",
                      "BrowserAuth.cpp", "BrowserAuth.h", "BrowserPages.h", "AdminAccess.h", "AdminCredentials.h",
-                     "LightingWorker.h", "DeviceSelection.h", "HouseholdConfig.h", "RfTransmitter.h", "RfProtocol.h"):
+                     "LightingWorker.h", "DeviceSelection.h", "DeviceSettings.h", "HouseholdConfig.h",
+                     "RfTransmitter.h", "RfProtocol.h"):
             shutil.copyfile(firmware / name, root / name)
-        modules = ("Actions", "CommandResolver", "CommandService", "Devices", "LightingPlanner",
+        modules = ("Actions", "CommandResolver", "CommandService", "Devices", "DeviceSettings", "LightingPlanner",
                    "LightingRequests", "LightingState", "RequestScheduler", "RestRead", "RestWrite", "Scenes")
         for module in modules:
             for suffix in (".h", ".cpp"):
@@ -137,11 +138,13 @@ def check_rest(scenario, docs, labels):
         assert scene["devices"][0]["status"] == "completed"
         return
     if scenario == "rest-schema":
+        assert docs["devices"]["configuration"] == "ok"
         devices = docs["devices"]["devices"]
         assert [d["id"] for d in devices] == ids
         assert [d["name"] for d in devices] == labels
         for index, device in enumerate(devices):
-            assert set(device) == {"id", "name", "capabilities", "nativeRanges"}
+            assert set(device) == {"id", "name", "enabled", "capabilities", "nativeRanges"}
+            assert device["enabled"] is True
             highest = 10 if index == 3 else 6
             assert device["nativeRanges"] == {
                 dim: {"min": 0, "max": highest} for dim in ("brightness", "temperature")
@@ -164,7 +167,9 @@ def check_rest(scenario, docs, labels):
         assert all([device["id"] for device in state["devices"]] == ids for state in (initial, active, finished))
         assert initial["bootId"] == finished["bootId"] == "fedcba9876543210"
         assert initial["lastFinished"] is None and not initial["active"]
+        assert initial["configuration"] == "ok"
         for device in initial["devices"]:
+            assert device["enabled"] is True
             assert device["power"] == device["mode"] == {"quality": "unknown", "value": None}
             assert device["brightness"] == device["temperature"] == {
                 "quality": "unknown", "native": None, "percent": None,

@@ -81,6 +81,12 @@ void LightingState::observe(DeviceId id, Action action, RadioOutcome outcome) {
   }
 }
 
+void LightingState::invalidate(DeviceId id) {
+  const auto index = static_cast<size_t>(id);
+  if (index >= kDeviceCount || findDeviceById(id) == nullptr) return;
+  estimates_[index] = {};
+}
+
 void LightingState::updateCalibrationLevel(DeviceId id, Action towardEndpoint, bool complete) {
   // Private to CommandService, which has already validated this registry ID and phase.
   auto& state = estimates_[static_cast<size_t>(id)];

@@ -472,6 +472,65 @@ void httpSummaryCapacity() {
   assert(scheduler.lookupHttp({71, 1}, RequestScheduler::kHttpRetentionUs + 1, result) == HttpJobState::Expired);
 }
 
+void enableDisableFifo() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto right = DeviceId::Light01;
+  const auto on = submit(scheduler, LightingRequest::individual(right, Action::On));
+  const auto disable = submit(scheduler, LightingRequest::setEnabled(right, false));
+  const auto blocked = submit(scheduler, LightingRequest::individual(right, Action::On));
+  auto result = run(scheduler, service, on);
+  assert(result.state == RequestState::Completed && sends.size() == 1);
+  result = run(scheduler, service, disable);
+  assert(result.state == RequestState::Completed && result.outcome.settings()->status == SettingsStatus::Completed);
+  assert(!service.deviceEnabled(right) && sends.size() == 1);
+  assert(service.estimatedState(right)->power == EstimatedPower::Unknown);
+  result = run(scheduler, service, blocked);
+  assert(result.state == RequestState::Failed && result.outcome.individual()->status == CommandStatus::DeviceDisabled);
+  assert(sends.size() == 1);
+
+  const auto enable = submit(scheduler, LightingRequest::setEnabled(right, true));
+  const auto later = submit(scheduler, LightingRequest::individual(right, Action::On));
+  result = run(scheduler, service, enable);
+  assert(result.state == RequestState::Completed && sends.size() == 1);
+  assert(service.estimatedState(right)->power == EstimatedPower::Unknown);
+  result = run(scheduler, service, later);
+  assert(result.state == RequestState::Completed && sends.size() == 2);
+}
+
+void settingsBoundaries() {
+  CommandService service;
+  RequestScheduler scheduler;
+  const auto disable = LightingRequest::setEnabled(DeviceId::Light01, false);
+  const auto enable = LightingRequest::setEnabled(DeviceId::Light01, true);
+  assert(!disable.sameAs(enable) && disable.sameAs(LightingRequest::setEnabled(DeviceId::Light01, false)));
+
+  SubmissionKey key{};
+  key.bytes[0] = 1;
+  scheduler.setBootEpoch(7);
+  const auto first = scheduler.submitHttp(disable, key, 1);
+  assert(first.status == AdmissionStatus::Accepted && !first.conflict);
+  const auto conflict = scheduler.submitHttp(enable, key, 1);
+  assert(conflict.conflict && conflict.status == AdmissionStatus::InvalidRequest);
+  const auto replay = scheduler.submitHttp(disable, key, 1);
+  assert(!replay.conflict && replay.existing == HttpJobState::Pending);
+
+  ScheduledRequest work{};
+  assert(scheduler.startNext(work) == StartStatus::Started && work.id == first.id.sequence);
+  assert(scheduler.finish(work.id, executeLightingRequest(service, work.request),
+                          TemperaturePreference::Warm, 1));
+  FinishedRequest httpResult{};
+  assert(scheduler.lookupHttp(first.id, 1, httpResult) == HttpJobState::Completed);
+  assert(!service.deviceEnabled(DeviceId::Light01) && sends.empty());
+
+  const auto recovery = scheduler.submit(LightingRequest::recoverSettings());
+  assert(recovery.status == AdmissionStatus::Accepted);
+  const auto result = run(scheduler, service, recovery.id);
+  assert(result.state == RequestState::Failed);
+  assert(result.outcome.settings()->status == SettingsStatus::RecoveryNotAllowed);
+  assert(!service.configurationFault() && !service.deviceEnabled(DeviceId::Light01));
+}
+
 }  // namespace
 
 void delay(unsigned long ms) { delays.push_back(ms); }
@@ -492,10 +551,11 @@ RadioResult transmit(const Device& device, uint32_t word) {
 int main() {
   for (auto test : {invalidRequests, fifoAndBackpressure, executionUsesCurrentState, allActions,
                     queuedSceneAndPreference, partialResults, partialSceneAndBatch,
-                    mixedTransport, httpRetention, httpIdentityBoundaries, keyedEviction, httpSummaryCapacity}) {
+                    mixedTransport, httpRetention, httpIdentityBoundaries, keyedEviction, httpSummaryCapacity,
+                    enableDisableFifo, settingsBoundaries}) {
     resetRadio();
     test();
   }
-  std::printf("Request scheduler checks passed: 12 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
+  std::printf("Request scheduler checks passed: 14 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
               sizeof(RequestScheduler), sizeof(LightingRequest), sizeof(LightingOutcome));
 }

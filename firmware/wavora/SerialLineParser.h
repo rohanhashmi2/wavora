@@ -8,6 +8,7 @@ namespace wavora {
 enum class SerialLineKind : uint8_t {
   Pending, Menu, Command, State, Calibrate, CalibrateBrightness, SetBrightness, SetTemperature,
   Scene, QueryTemperaturePreference, SetTemperaturePreference, Jobs, Net, Admin,
+  Enable, Disable, Devices, RecoverSettings,
   InvalidLength, InvalidByte, InvalidExtended, TooLong
 };
 

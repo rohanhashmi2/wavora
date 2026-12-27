@@ -44,7 +44,13 @@ Use individual lamp keys `1`, `2`, `3`, or `4`. Among the extended commands belo
 
 Commands report completion or refusal. Completion is an estimate based on successful RF sends, not lamp acknowledgment. On the first failure the sequence stops; if emission was uncertain, the relevant lamp's estimates become unknown and the command is never automatically replayed. The synchronous [sequence limits and pacing](architecture.md#individual-calibration-and-target-execution) still apply inside the worker.
 
-[Selected targets](architecture.md#selected-device-global-targets) report off and unknown-power skips separately. They send nothing if any estimated-on selection fails preflight. Already-at-target lamps do not send; after an execution failure later ready lamps are reported as not attempted. Excluded lamps remain untouched. Legacy master `a1` and `a0` still address all lamps regardless of selection or estimates, subject to the existing stop-on-radio-error behavior.
+[Selected targets](architecture.md#selected-device-global-targets) report off and unknown-power skips separately. They send nothing if any estimated-on selection fails preflight. Already-at-target lamps do not send; after an execution failure later ready lamps are reported as not attempted. Excluded lamps remain untouched. Legacy master `a1` and `a0` still ignore selection and estimates, but they skip persistently disabled lamps and report those exclusions. A radio error still stops the remaining enabled lamps.
+
+### Device enable flags
+
+`enable 1` and `disable 1` queue a persistent availability change for that lamp. Disable is not Off and sends no RF. Both transitions invalidate that lamp’s estimates. `devices` prints the last published flags, a configuration fault, or `unavailable` until the worker has loaded settings. Accepted/pending is not effective; an earlier queued lighting job can still finish before a later disable commits. After the disable is effective, later execution sends no RF to that lamp. Serial enable/disable remain available when radio initialization fails.
+
+If settings storage cannot establish a durable policy, lighting mutations fail with a configuration fault and send no RF. A failed `nvs_set_blob`, including `ESP_ERR_NVS_REMOVE_FAILED`, is treated as ambiguous. The RAM fault latch does not itself survive reboot; reboot reloads and validates the persisted record. Intentional all-disabled groups and scenes complete with exclusions. Recover only over USB with `devices recover confirm`. Recovery stores all lamps disabled, invalidates every estimate, and sends no RF. Re-enable desired lamps explicitly.
 
 ### Fixed scenes
 

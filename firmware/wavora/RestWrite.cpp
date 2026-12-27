@@ -47,6 +47,20 @@ class Cursor {
     }
     return true;
   }
+  bool flag(bool& result) {
+    space();
+    if (end_ - next_ >= 4 && std::memcmp(next_, "true", 4) == 0) {
+      next_ += 4;
+      result = true;
+      return true;
+    }
+    if (end_ - next_ >= 5 && std::memcmp(next_, "false", 5) == 0) {
+      next_ += 5;
+      result = false;
+      return true;
+    }
+    return false;
+  }
 
  private:
   static bool digit(char c) { return c >= '0' && c <= '9'; }
@@ -88,7 +102,9 @@ bool supported(const Device& entry, Action action) {
   }
 }
 
-enum Field : uint8_t { ActionField = 1, Dimension = 2, Percent = 4, Devices = 8, Power = 16, Preference = 32, Kind = 64 };
+enum Field : uint8_t {
+  ActionField = 1, Dimension = 2, Percent = 4, Devices = 8, Power = 16, Preference = 32, Kind = 64, Enabled = 128
+};
 
 uint8_t required(MutationKind kind) {
   switch (kind) {
@@ -98,6 +114,7 @@ uint8_t required(MutationKind kind) {
     case MutationKind::Power: return Power;
     case MutationKind::Preference: return Preference;
     case MutationKind::Calibration: return Kind;
+    case MutationKind::Enabled: return Enabled;
     default: return 0;
   }
 }
@@ -110,6 +127,7 @@ uint8_t field(Text name) {
   if (name.is("power")) return Power;
   if (name.is("preference")) return Preference;
   if (name.is("kind")) return Kind;
+  if (name.is("enabled")) return Enabled;
   return 0;
 }
 
@@ -132,6 +150,7 @@ MutationRoute mutationRoute(const char* uri) {
     if (std::strcmp(suffix, "/actions") == 0) kind = MutationKind::Action;
     else if (std::strcmp(suffix, "/targets") == 0) kind = MutationKind::Target;
     else if (std::strcmp(suffix, "/calibrations") == 0) kind = MutationKind::Calibration;
+    else if (std::strcmp(suffix, "/enabled") == 0) kind = MutationKind::Enabled;
   } else if (std::strcmp(suffix, "/activate") == 0) {
     kind = MutationKind::Scene;
   }
@@ -147,6 +166,7 @@ bool parseMutation(MutationRoute route, const char* body, size_t size, LightingR
   uint8_t seen = 0;
   Text value{}, dimension{};
   int percent = 0;
+  bool enabled = false;
   DeviceSelection devices;
   if (!json.take('}')) {
     do {
@@ -159,6 +179,8 @@ bool parseMutation(MutationRoute route, const char* body, size_t size, LightingR
         if (!selection(json, devices)) return false;
       } else if (bit == Percent) {
         if (!json.percent(percent)) return false;
+      } else if (bit == Enabled) {
+        if (!json.flag(enabled)) return false;
       } else if (!json.text(bit == Dimension ? dimension : value)) return false;
     } while (json.take(','));
     if (!json.take('}')) return false;
@@ -167,7 +189,8 @@ bool parseMutation(MutationRoute route, const char* body, size_t size, LightingR
 
   const Text id{route.id, route.idLength};
   const auto* entry = route.kind == MutationKind::Action || route.kind == MutationKind::Target ||
-                      route.kind == MutationKind::Calibration ? device(id) : nullptr;
+                      route.kind == MutationKind::Calibration || route.kind == MutationKind::Enabled
+    ? device(id) : nullptr;
   switch (route.kind) {
     case MutationKind::Action: {
       constexpr const char* kActions[] = {"on", "off", "brighter", "dimmer", "warmer", "cooler", "cycle", "night"};
@@ -220,6 +243,10 @@ bool parseMutation(MutationRoute route, const char* body, size_t size, LightingR
       if (!entry || (!value.is("full") && !value.is("brightness"))) return false;
       request = LightingRequest::calibration(entry->id, value.is("full") ? CalibrationKind::Full :
                                              CalibrationKind::BrightnessOnly);
+      return true;
+    case MutationKind::Enabled:
+      if (!entry) return false;
+      request = LightingRequest::setEnabled(entry->id, enabled);
       return true;
     default: return false;
   }

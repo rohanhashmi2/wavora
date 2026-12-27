@@ -4,6 +4,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include "DeviceSettings.h"
 #include "RequestScheduler.h"
 
 namespace wavora {
@@ -12,6 +13,9 @@ enum class WorkerHealth : uint8_t { Starting, Ready, RadioInitFailed, StartFaile
 
 struct LightingSnapshot {
   EstimatedLightingState devices[kDeviceCount]{};
+  bool enabled[kDeviceCount]{true, true, true, true};
+  ConfigurationStatus configuration = ConfigurationStatus::Ok;
+  bool settingsReady = false;
   TemperaturePreference preference = TemperaturePreference::Warm;
   RequestId lastFinished = kNoRequest;
 };

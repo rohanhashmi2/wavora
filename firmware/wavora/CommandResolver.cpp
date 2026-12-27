@@ -41,4 +41,8 @@ void CommandResolver::invalidate(CycleChange change) {
   }
 }
 
+void CommandResolver::forgetCycle() {
+  nextStripPreset_ = kStripPresetCount;
+}
+
 }  // namespace wavora

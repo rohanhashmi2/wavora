@@ -146,6 +146,17 @@ void initFailure(const std::string& scenario) {
   serial("11");
   serial("m");
   serial("1z");
+  mock_rtos::task().pump();
+  {
+    std::string pending;
+    pending.swap(Serial.input);
+    loop();
+    pending.swap(Serial.input);
+  }
+  Serial.input = "disable 1\n";
+  stepSerial();
+  serial("devices");
+  serial("state 1");
   assert(gpioMode == INPUT && gpioLevel == LOW && highs == 0);
 }
 
@@ -657,6 +668,13 @@ void serialNumericRejections() {
   assert(selected.kind == SerialLineKind::SetBrightness && selected.percent == 12 &&
          selected.selection.contains(DeviceId::Light03) && selected.selection.contains(DeviceId::Light04) &&
          !selected.selection.contains(DeviceId::Light01) && !selected.selection.contains(DeviceId::Light02));
+  const auto disable = parse("disable 1");
+  assert(disable.kind == SerialLineKind::Disable && disable.device == '1');
+  const auto enable = parse("enable 4");
+  assert(enable.kind == SerialLineKind::Enable && enable.device == '4');
+  assert(parse("devices").kind == SerialLineKind::Devices);
+  assert(parse("devices recover confirm").kind == SerialLineKind::RecoverSettings);
+  assert(parse("devices recover").kind == SerialLineKind::InvalidExtended);
 
   expectSend();
   serial("11");  // First accepted request after the invalid inputs.

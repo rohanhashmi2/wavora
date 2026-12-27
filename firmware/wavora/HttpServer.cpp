@@ -277,7 +277,7 @@ esp_err_t readRest(httpd_req_t* request, Route route, uint32_t generation) {
   RestStream stream{request, generation, false};
   web::JsonWriter json(sendRestChunk, &stream);
   switch (route) {
-    case Route::Devices: web::writeDevices(json); break;
+    case Route::Devices: web::writeDevices(json, worker->readLighting()); break;
     case Route::Scenes: web::writeScenes(json); break;
     case Route::State: web::writeLighting(json, worker->readLighting()); break;
     case Route::Jobs: web::writeJobs(json, worker->readHttpJobs()); break;
