@@ -353,7 +353,7 @@ def main():
                 "  for (const auto& scene : wavora::kScenes) {\n"
                 '    std::printf("%u %s %s", static_cast<unsigned>(scene.id), scene.key, scene.name);\n'
                 "    for (const auto& target : scene.targets)\n"
-                '      std::printf(" %d %u", target.on, target.brightnessPercent);\n'
+                '      std::printf(" %d %d %u", target.included, target.on, target.brightnessPercent);\n'
                 '    std::printf("\\n");\n'
                 "  }\n"
                 "}\n",
@@ -370,12 +370,12 @@ def main():
         config.write_text(original, encoding="utf-8")
         baseline_scenes = lowered_scenes()
         expected_scenes = (
-            "0 cozy Cozy 1 75 1 75 1 50 0 0\n"
-            "1 movie Movie 0 0 0 0 0 0 1 50\n"
-            "2 gaming Gaming 1 75 1 75 0 0 1 75\n"
-            "3 hangout Hangout 1 100 1 100 1 50 1 50\n"
-            "4 late-night Late Night 1 30 1 30 0 0 0 0\n"
-            "5 ambient Ambient 0 0 0 0 1 30 1 30\n"
+            "0 cozy Cozy 1 1 75 1 1 75 1 1 50 1 0 0\n"
+            "1 movie Movie 1 0 0 1 0 0 1 0 0 1 1 50\n"
+            "2 gaming Gaming 1 1 75 1 1 75 1 0 0 1 1 75\n"
+            "3 hangout Hangout 1 1 100 1 1 100 1 1 50 1 1 50\n"
+            "4 late-night Late Night 1 1 30 1 1 30 1 0 0 1 0 0\n"
+            "5 ambient Ambient 1 0 0 1 0 0 1 1 30 1 1 30\n"
         )
         assert baseline_scenes == expected_scenes, baseline_scenes
         reordered = original
@@ -399,11 +399,11 @@ def main():
         print("PASS reordered scene targets: identical lowered DeviceId order and percentages")
 
         invalid_scenes = (
-            (original.replace("Off(DeviceId::Light04)", "Off(DeviceId::Light01)", 1), "one On/Off target per device"),
-            (original.replace("Off(DeviceId::Light04)", "Off(static_cast<DeviceId>(255))", 1), "one On/Off target per device"),
-            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 101)", 1), "one On/Off target per device"),
-            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, -1)", 1), "one On/Off target per device"),
-            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 256)", 1), "one On/Off target per device"),
+            (original.replace("Off(DeviceId::Light04)", "Off(DeviceId::Light01)", 1), "one to four unique On/Off targets"),
+            (original.replace("Off(DeviceId::Light04)", "Off(static_cast<DeviceId>(255))", 1), "one to four unique On/Off targets"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 101)", 1), "one to four unique On/Off targets"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, -1)", 1), "one to four unique On/Off targets"),
+            (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 256)", 1), "one to four unique On/Off targets"),
             (original.replace('"Cozy"', '""', 1), "valid names"),
             (original.replace('"Cozy"', f'"{"x" * 49}"', 1), "valid names"),
             (original.replace("SceneId::Movie", "SceneId::Cozy", 1), "unique known IDs"),
@@ -417,11 +417,19 @@ def main():
                 "",
             ), "six known scenes"),
             (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 2147483647)", 1),
-             "one On/Off target per device"),
+             "one to four unique On/Off targets"),
             (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 4294967295u)", 1),
-             "one On/Off target per device"),
+             "one to four unique On/Off targets"),
             (original.replace("On(DeviceId::Light01, 75)", "On(DeviceId::Light01, 1LL << 40)", 1),
-             "one On/Off target per device"),
+             "one to four unique On/Off targets"),
+            (original.replace(
+                "On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)",
+                "",
+            ), "SceneDefinition"),
+            (original.replace(
+                "On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)",
+                "On(DeviceId::Light01, 75), On(DeviceId::Light01, 50)",
+            ), "one to four unique On/Off targets"),
         )
         for content, message in invalid_scenes:
             config.write_text(content, encoding="utf-8")
@@ -459,6 +467,20 @@ def main():
             )
             assert accepted.returncode == 0, accepted.stderr
         print("PASS ordinary integer brightness values 0 through 100 remain supported")
+
+        sparse = original.replace(
+            "On(DeviceId::Light01, 75), On(DeviceId::Light02, 75), On(DeviceId::Light03, 50), Off(DeviceId::Light04)",
+            "On(DeviceId::Light01, 75)",
+            1,
+        )
+        config.write_text(sparse, encoding="utf-8")
+        accepted = subprocess.run(
+            [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", "-I", modular.parent,
+             modular.parent / "Scenes.cpp"],
+            capture_output=True, text=True, timeout=15,
+        )
+        assert accepted.returncode == 0, accepted.stderr
+        print("PASS one-device sparse scene compiles")
 
 
 if __name__ == "__main__":

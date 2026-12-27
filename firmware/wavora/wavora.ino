@@ -265,7 +265,8 @@ static void reportScene(wavora::SceneId id, const SceneResult& result) {
   }
   Serial.printf("Scene %s %s.\n", findScene(id)->name,
                 result.status == SceneStatus::Completed ? "complete (estimated; not acknowledged)" : "interrupted");
-  for (const auto& device : result.devices) {
+  for (size_t i = 0; i < result.count; ++i) {
+    const auto& device = result.devices[i];
     Serial.printf("%s: ", deviceDisplayName(device.id));
     switch (device.status) {
       case SceneDeviceStatus::Skipped: Serial.println("skipped; estimated at scene target."); break;

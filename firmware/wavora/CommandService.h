@@ -64,7 +64,8 @@ struct SceneDeviceResult {
 
 struct SceneResult {
   SceneStatus status;
-  SceneDeviceResult devices[kDeviceCount];  // Registry order; valid unless InvalidRequest.
+  size_t count;  // Included devices only.
+  SceneDeviceResult devices[kDeviceCount];  // Included devices in registry order; valid unless InvalidRequest.
 };
 
 // One instance and one synchronous, non-reentrant caller. The reporter must

@@ -194,7 +194,7 @@ void terminalResult(JsonWriter& json, const FinishedRequest& job) {
     static const char* const deviceStatuses[] = {"not_attempted", "skipped", "completed", "failed"};
     resultStart(json, "scene", nameOf(scene->status, statuses));
     if (scene->status != SceneStatus::InvalidRequest) {
-      for (size_t i = 0; i < kDeviceCount; ++i) {
+      for (size_t i = 0; i < scene->count; ++i) {
         if (i) json.raw(",");
         const auto& entry = scene->devices[i];
         deviceResult(json, entry.id, nameOf(entry.status, deviceStatuses));
@@ -327,10 +327,12 @@ void writeScenes(JsonWriter& json) {
     json.raw(",\"name\":");
     json.string(scene.name);
     json.raw(",\"targets\":[");
+    size_t written = 0;
     for (size_t j = 0; j < kDeviceCount; ++j) {
-      if (j) json.raw(",");
       const auto id = kDevices[j].id;
       const auto& target = scene.targets[static_cast<size_t>(id)];
+      if (!target.included) continue;
+      if (written++) json.raw(",");
       json.raw("{\"deviceId\":");
       json.string(deviceKey(id));
       json.raw(",\"power\":");

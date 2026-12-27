@@ -861,7 +861,7 @@ void checkStartupScene(const SceneFixture& fixture, TemperaturePreference prefer
   const auto result = preference == TemperaturePreference::Warm
     ? service.activateScene(fixture.id) : service.activateScene(fixture.id, preference);
   expect({});
-  assert(result.status == SceneStatus::Completed);
+  assert(result.status == SceneStatus::Completed && result.count == 4);
   assert(std::vector<uint32_t>(words.begin() + first, words.end()) == expectedWords);
   assert(lightingDelays == delays + expectedWords.size() - 1);
   for (size_t i = 0; i < 4; ++i) {
@@ -878,8 +878,9 @@ void checkStartupScene(const SceneFixture& fixture, TemperaturePreference prefer
     }
   }
   const auto repeat = service.activateScene(fixture.id, preference);
-  assert(repeat.status == SceneStatus::Completed);
-  for (const auto& device : repeat.devices) {
+  assert(repeat.status == SceneStatus::Completed && repeat.count == 4);
+  for (size_t i = 0; i < repeat.count; ++i) {
+    const auto& device = repeat.devices[i];
     assert(device.status == SceneDeviceStatus::Skipped && device.execution.sentCount == 0);
   }
   assert(words.size() == first + expectedWords.size() && lightingDelays == delays + expectedWords.size() - 1);
@@ -896,6 +897,7 @@ void sceneDefinitions() {
     const auto* scene = findScene(fixture.id);
     assert(scene != nullptr && std::string(scene->name) == fixture.name && std::string(scene->key) == fixture.key);
     for (size_t i = 0; i < 4; ++i) {
+      assert(scene->targets[i].included);
       assert(scene->targets[i].on == (fixture.percents[i] >= 0));
       assert(scene->targets[i].brightnessPercent == (fixture.percents[i] < 0 ? 0 : fixture.percents[i]));
     }
@@ -918,7 +920,8 @@ void sceneReuse() {
   const auto first = words.size();
   const auto neutral = service.activateScene(SceneId::Movie, TemperaturePreference::Neutral);
   expect({});
-  assert(neutral.status == SceneStatus::Completed && neutral.devices[3].execution.sentCount == 20);
+  assert(neutral.status == SceneStatus::Completed && neutral.count == 4 &&
+         neutral.devices[3].execution.sentCount == 20);
   for (size_t i = 0; i < 3; ++i) assert(neutral.devices[i].status == SceneDeviceStatus::Skipped);
   assert(words.size() == first + 20);
   for (size_t i = 0; i < 20; ++i) assert(words[first + i] == (i < 5 ? 0xBE5C05 : i < 15 ? 0xBE5C0F : 0xBE5C0D));
@@ -954,7 +957,7 @@ void sceneInterruption() {
     expectSequence(27, failure);  // Right completed (20); left is in temperature homing (7 successful).
     const auto result = service.activateScene(SceneId::Hangout);
     expect({});
-    assert(result.status == SceneStatus::Interrupted);
+    assert(result.status == SceneStatus::Interrupted && result.count == 4);
     assert(result.devices[0].status == SceneDeviceStatus::Completed && result.devices[0].execution.sentCount == 20);
     const auto& failed = result.devices[1];
     assert(failed.status == SceneDeviceStatus::Failed && failed.execution.sentCount == 7);

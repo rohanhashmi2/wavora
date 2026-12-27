@@ -297,12 +297,15 @@ SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temp
   uint8_t brightnessIndices[kDeviceCount]{};
   uint8_t temperatureIndices[kDeviceCount]{};
 
-  // Validate all targets and any command the sequence could need before sending.
+  // Validate included targets and any command the sequence could need before sending.
+  // Omitted devices are not inspected and receive no result entries.
+  result.count = 0;
   for (size_t i = 0; i < kDeviceCount; ++i) {
     const Device& device = kDevices[i];
-    result.devices[i] = {device.id, SceneDeviceStatus::NotAttempted,
-                         {ExecutionStatus::Completed, PlanStatus::Ready, 0, {}}};
     const auto& target = scene->targets[static_cast<size_t>(device.id)];
+    if (!target.included) continue;
+    result.devices[result.count++] = {device.id, SceneDeviceStatus::NotAttempted,
+                                      {ExecutionStatus::Completed, PlanStatus::Ready, 0, {}}};
     const auto ready = [&](Action action) { return resolver_.prepare(device, action).status == PrepareStatus::Ready; };
     if (!target.on) {
       if (!ready(Action::Off)) return result;
@@ -319,12 +322,14 @@ SceneResult CommandService::activateScene(SceneId id, TemperaturePreference temp
   }
 
   bool priorSent = false;
+  size_t slot = 0;
   for (size_t i = 0; i < kDeviceCount; ++i) {
     const Device& device = kDevices[i];
     const auto& target = scene->targets[static_cast<size_t>(device.id)];
+    if (!target.included) continue;
     // The state store is fixed-size; this view reflects each successful send.
     const auto& estimate = *estimatedState(device.id);
-    auto& item = result.devices[i];
+    auto& item = result.devices[slot++];
     if (target.on ? estimate.power == EstimatedPower::On && estimate.mode == EstimatedMode::Normal &&
                     estimate.brightness == brightnessIndices[i] && estimate.temperature == temperatureIndices[i]
                   : estimate.power == EstimatedPower::Off) {

@@ -44,6 +44,8 @@ constexpr typename std::enable_if<IsBrightnessPercent<T>::value, int>::type stor
 }
 
 struct SceneTarget {
+  constexpr SceneTarget() : id(static_cast<DeviceId>(255)), powerOn(false), percent(-1) {}
+
   template <typename Percent>
   constexpr SceneTarget(DeviceId device, bool on, Percent brightnessPercent,
                         typename std::enable_if<IsBrightnessPercent<Percent>::value, int>::type = 0)
@@ -67,15 +69,34 @@ constexpr SceneTarget Off(DeviceId device) {
 struct SceneDefinition {
   template <size_t KeySize, size_t NameSize>
   constexpr SceneDefinition(SceneId scene, const char (&keyText)[KeySize], const char (&nameText)[NameSize],
+                            SceneTarget first)
+      : id(scene), key(keyText), name(nameText), keyBytes(KeySize - 1), nameBytes(NameSize - 1),
+        targetCount(1), targets{first, SceneTarget{}, SceneTarget{}, SceneTarget{}} {}
+
+  template <size_t KeySize, size_t NameSize>
+  constexpr SceneDefinition(SceneId scene, const char (&keyText)[KeySize], const char (&nameText)[NameSize],
+                            SceneTarget first, SceneTarget second)
+      : id(scene), key(keyText), name(nameText), keyBytes(KeySize - 1), nameBytes(NameSize - 1),
+        targetCount(2), targets{first, second, SceneTarget{}, SceneTarget{}} {}
+
+  template <size_t KeySize, size_t NameSize>
+  constexpr SceneDefinition(SceneId scene, const char (&keyText)[KeySize], const char (&nameText)[NameSize],
+                            SceneTarget first, SceneTarget second, SceneTarget third)
+      : id(scene), key(keyText), name(nameText), keyBytes(KeySize - 1), nameBytes(NameSize - 1),
+        targetCount(3), targets{first, second, third, SceneTarget{}} {}
+
+  template <size_t KeySize, size_t NameSize>
+  constexpr SceneDefinition(SceneId scene, const char (&keyText)[KeySize], const char (&nameText)[NameSize],
                             SceneTarget first, SceneTarget second, SceneTarget third, SceneTarget fourth)
       : id(scene), key(keyText), name(nameText), keyBytes(KeySize - 1), nameBytes(NameSize - 1),
-        targets{first, second, third, fourth} {}
+        targetCount(4), targets{first, second, third, fourth} {}
 
   SceneId id;
   const char* key;
   const char* name;
   size_t keyBytes;
   size_t nameBytes;
+  size_t targetCount;
   SceneTarget targets[kDeviceCount];
 };
 

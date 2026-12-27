@@ -31,6 +31,7 @@ def main():
         ("empty-ssid", '#define SECRET_SSID ""\n#define SECRET_PASS "mock"\n', ("disabled",)),
         ("empty-password", '#define SECRET_SSID "mock"\n#define SECRET_PASS ""\n', ("disabled",)),
         ("custom-labels", mock_credentials, ("rest-schema", "mutation-routes")),
+        ("sparse-scenes", mock_credentials, ("rest-sparse", "mutation-sparse")),
     )
     with tempfile.TemporaryDirectory(prefix="wavora-http-") as directory:
         root = Path(directory)
@@ -48,6 +49,7 @@ def main():
                 shutil.copyfile(firmware / name, root / name)
         shutil.copyfile(firmware / "LightingExecution.cpp", root / "LightingExecution.cpp")
         shutil.copyfile(tests / "reference_household_config.h", root / "HouseholdConfig.h")
+        sparse_config = (tests / "sparse_household_config.h").read_text(encoding="utf-8")
         (root / "freertos").mkdir()
         for name in ("Arduino.h", "WiFi.h", "esp_http_server.h", "esp_timer.h", "freertos/queue.h"):
             (root / name).write_text('#include "http_server_mock.h"\n')
@@ -57,7 +59,9 @@ def main():
         flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if args.ubsan else []
         for name, credentials, scenarios in variants:
             labels = ["Corner Right", "Corner Left", "Spiral Lamp", "LED Strip"]
-            if name == "custom-labels":
+            if name == "sparse-scenes":
+                (root / "HouseholdConfig.h").write_text(sparse_config, encoding="utf-8")
+            elif name == "custom-labels":
                 config = root / "HouseholdConfig.h"
                 original = config.read_text(encoding="utf-8")
                 rows = [line for line in original.splitlines() if line.startswith("  {DeviceId::")]
@@ -97,7 +101,8 @@ def main():
             ], check=True, timeout=30)
             for scenario in scenarios:
                 print(f"{name}: {scenario}", flush=True)
-                if scenario.startswith("rest-") and scenario != "rest-auth":
+                if scenario in ("rest-sparse", "mutation-sparse") or (
+                        scenario.startswith("rest-") and scenario != "rest-auth"):
                     output = subprocess.check_output([executable, scenario], text=True, timeout=5)
                     documents = {}
                     for line in output.splitlines():
@@ -113,6 +118,24 @@ def main():
 
 def check_rest(scenario, docs, labels):
     ids = ["light-01", "light-02", "light-03", "light-04"]
+    if scenario == "rest-sparse":
+        scenes = docs["scenes"]["scenes"]
+        assert [s["id"] for s in scenes] == ["cozy", "movie", "gaming", "hangout", "late-night", "ambient"]
+        assert [[t["deviceId"] for t in scene["targets"]] for scene in scenes] == [
+            ["light-01"], ["light-02", "light-04"], ["light-01", "light-03", "light-04"],
+            ids, ["light-01"], ["light-03"],
+        ]
+        assert [[t["brightnessPercent"] for t in scene["targets"]] for scene in scenes] == [
+            [75], [0, None], [50, None, 75], [100, 100, 50, 50], [30], [None],
+        ]
+        assert scenes[1]["targets"][0]["power"] == "on" and scenes[1]["targets"][1]["power"] == "off"
+        return
+    if scenario == "mutation-sparse":
+        scene = docs["scene"]["result"]
+        assert scene["status"] == "completed"
+        assert [d["deviceId"] for d in scene["devices"]] == ["light-01"]
+        assert scene["devices"][0]["status"] == "completed"
+        return
     if scenario == "rest-schema":
         devices = docs["devices"]["devices"]
         assert [d["id"] for d in devices] == ids

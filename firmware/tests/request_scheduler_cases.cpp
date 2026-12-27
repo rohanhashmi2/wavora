@@ -197,7 +197,10 @@ void queuedSceneAndPreference() {
   assert(sends.size() == 35 && service.estimatedState(DeviceId::Light04)->temperature == 5);
   result = run(scheduler, service, noOp);
   assert(result.state == RequestState::Completed && sends.size() == 35);
-  for (const auto& lamp : result.outcome.scene()->devices) assert(lamp.status == SceneDeviceStatus::Skipped);
+  assert(result.outcome.scene()->count == 4);
+  for (size_t i = 0; i < result.outcome.scene()->count; ++i) {
+    assert(result.outcome.scene()->devices[i].status == SceneDeviceStatus::Skipped);
+  }
 }
 
 void partialResults() {
@@ -244,6 +247,7 @@ void partialSceneAndBatch() {
   auto result = run(scheduler, service, submit(scheduler, LightingRequest::scene(SceneId::Cozy)));
   assert(result.state == RequestState::Failed && result.outcome.scene()->status == SceneStatus::Interrupted);
   const auto* lamps = result.outcome.scene()->devices;
+  assert(result.outcome.scene()->count == 4);
   assert(lamps[0].status == SceneDeviceStatus::Failed && lamps[0].execution.sentCount == 1);
   assert(lamps[0].execution.lastCommand.radio.outcome == RadioOutcome::FailedBeforeEmission);
   assert(lamps[1].status == SceneDeviceStatus::NotAttempted && lamps[3].status == SceneDeviceStatus::NotAttempted);

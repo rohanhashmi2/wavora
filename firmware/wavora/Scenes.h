@@ -10,8 +10,9 @@ enum class SceneId : uint8_t {
 enum class TemperaturePreference : uint8_t { Warm = 0, Neutral = 50, Cool = 100 };
 
 struct SceneTarget {
+  bool included;  // False means omitted: leave the device unchanged.
   bool on;
-  uint8_t brightnessPercent;  // Inactive when off; 0% with on=true means minimum light.
+  uint8_t brightnessPercent;  // Inactive when omitted or off; 0% with on=true means minimum light.
 };
 
 struct Scene {

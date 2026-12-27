@@ -49,14 +49,18 @@ constexpr bool validTarget(const SceneTarget& target) {
   return knownDevice(target.id) && (target.powerOn ? validPercent(target.percent) : target.percent == 0);
 }
 constexpr size_t targetOccurrences(const SceneDefinition& scene, DeviceId id, size_t i = 0) {
-  return i == kDeviceCount ? 0 : (scene.targets[i].id == id ? 1 : 0) + targetOccurrences(scene, id, i + 1);
+  return i == scene.targetCount ? 0 : (scene.targets[i].id == id ? 1 : 0) + targetOccurrences(scene, id, i + 1);
 }
 constexpr bool completeTargets(const SceneDefinition& scene, size_t i = 0) {
-  return i == kDeviceCount || (validTarget(scene.targets[i]) && completeTargets(scene, i + 1));
+  return i == scene.targetCount || (validTarget(scene.targets[i]) && completeTargets(scene, i + 1));
 }
-constexpr bool uniqueCoverage(const SceneDefinition& scene) {
-  return targetOccurrences(scene, DeviceId::Light01) == 1 && targetOccurrences(scene, DeviceId::Light02) == 1 &&
-         targetOccurrences(scene, DeviceId::Light03) == 1 && targetOccurrences(scene, DeviceId::Light04) == 1;
+constexpr bool uniqueMembership(const SceneDefinition& scene) {
+  return scene.targetCount >= 1 && scene.targetCount <= kDeviceCount &&
+         targetOccurrences(scene, DeviceId::Light01) <= 1 && targetOccurrences(scene, DeviceId::Light02) <= 1 &&
+         targetOccurrences(scene, DeviceId::Light03) <= 1 && targetOccurrences(scene, DeviceId::Light04) <= 1 &&
+         targetOccurrences(scene, DeviceId::Light01) + targetOccurrences(scene, DeviceId::Light02) +
+             targetOccurrences(scene, DeviceId::Light03) + targetOccurrences(scene, DeviceId::Light04) ==
+             scene.targetCount;
 }
 constexpr size_t textBytes(const char* text) {
   return *text == '\0' ? 0 : 1 + textBytes(text + 1);
@@ -77,18 +81,22 @@ constexpr bool validScene(size_t i) {
       (household::kScenes[i].id == static_cast<SceneId>(i) &&
        validKey(household::kScenes[i].key, household::kScenes[i].keyBytes, expectedKey(household::kScenes[i].id)) &&
        validLabel(household::kScenes[i].name, household::kScenes[i].nameBytes) &&
-       completeTargets(household::kScenes[i]) && uniqueCoverage(household::kScenes[i]) && validScene(i + 1));
+       completeTargets(household::kScenes[i]) && uniqueMembership(household::kScenes[i]) && validScene(i + 1));
 }
 
+constexpr bool targetIncluded(const SceneDefinition& scene, DeviceId id, size_t i = 0) {
+  return i != scene.targetCount && (scene.targets[i].id == id || targetIncluded(scene, id, i + 1));
+}
 constexpr bool targetOn(const SceneDefinition& scene, DeviceId id, size_t i = 0) {
-  return i != kDeviceCount && (scene.targets[i].id == id ? scene.targets[i].powerOn : targetOn(scene, id, i + 1));
+  return i != scene.targetCount && (scene.targets[i].id == id ? scene.targets[i].powerOn : targetOn(scene, id, i + 1));
 }
 constexpr int targetPercent(const SceneDefinition& scene, DeviceId id, size_t i = 0) {
-  return i == kDeviceCount ? -1 : scene.targets[i].id == id ? scene.targets[i].percent : targetPercent(scene, id, i + 1);
+  return i == scene.targetCount ? -1 : scene.targets[i].id == id ? scene.targets[i].percent : targetPercent(scene, id, i + 1);
 }
 constexpr wavora::SceneTarget lowerTarget(const SceneDefinition& scene, DeviceId id) {
-  return targetOn(scene, id) ? wavora::SceneTarget{true, static_cast<uint8_t>(targetPercent(scene, id))}
-                             : wavora::SceneTarget{false, 0};
+  return !targetIncluded(scene, id) ? wavora::SceneTarget{false, false, 0}
+       : targetOn(scene, id) ? wavora::SceneTarget{true, true, static_cast<uint8_t>(targetPercent(scene, id))}
+                             : wavora::SceneTarget{true, false, 0};
 }
 constexpr Scene lowerScene(size_t i) {
   return {household::kScenes[i].id, household::kScenes[i].key, household::kScenes[i].name, {
@@ -104,7 +112,7 @@ static_assert(kDeviceCount == 4 && static_cast<uint8_t>(DeviceId::Light01) == 0 
               static_cast<uint8_t>(DeviceId::Light04) == 3, "Scene target order must match stable IDs");
 static_assert(kConfiguredSceneCount == kSceneCount, "HouseholdConfig requires the six known scenes");
 static_assert(validScene(0),
-              "HouseholdConfig scenes require unique known IDs, stable keys, valid names, and one On/Off target per device");
+              "HouseholdConfig scenes require unique known IDs, stable keys, valid names, and one to four unique On/Off targets");
 
 }  // namespace
 

@@ -568,6 +568,37 @@ void finishMock(const ScheduledRequest& work) {
                           service.temperaturePreference(), mock::now * 1000));
 }
 
+void restSparse() {
+  provisioned = true;
+  const auto cookie = logIn(1);
+  emit("scenes", restGet("/api/v1/scenes", cookie, "200 OK").body);
+}
+
+void mutationSparse() {
+  provisioned = true;
+  scheduler.setBootEpoch(kBoot);
+  const auto cookie = logIn(1);
+  const auto csrf = sessionGet(cookie, "200 OK");
+  auto on = mutation("/api/v1/devices/light-03/actions", kOn, cookie, csrf.c_str(), kKeyA);
+  postMutation(on, "202 Accepted");
+  ScheduledRequest work{};
+  startMock(work, 1, RequestOrigin::Http);
+  finishMock(work);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::On);
+  const auto before = rfSends;
+  auto activate = mutation("/api/v1/scenes/cozy/activate", "{}", cookie, csrf.c_str(), kKeyB);
+  postMutation(activate, "202 Accepted");
+  startMock(work, 2, RequestOrigin::Http);
+  finishMock(work);
+  assert(rfSends > before);
+  emit("scene", restGet(activate.location.c_str(), cookie, "200 OK").body);
+  assert(service.estimatedState(DeviceId::Light01)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::Light01)->brightness == 5);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::Light02)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(DeviceId::Light04)->power == EstimatedPower::Unknown);
+}
+
 void mutationRoutes() {
   provisioned = true;
   scheduler.setBootEpoch(kBoot);
@@ -1099,6 +1130,7 @@ int main(int argc, char** argv) {
     if (scenario == "mutation-routes") mutationRoutes();
     else if (scenario == "mutation-denied") mutationDenied();
     else if (scenario == "mutation-jobs") mutationJobs();
+    else if (scenario == "mutation-sparse") mutationSparse();
     else assert(false);
   } else if (scenario.find("rest-") == 0) {
     poll(WifiState::Connected, 4);
@@ -1106,6 +1138,7 @@ int main(int argc, char** argv) {
     if (scenario == "rest-auth") restAuth();
     else if (scenario == "rest-schema") restSchema();
     else if (scenario == "rest-jobs") restJobs();
+    else if (scenario == "rest-sparse") restSparse();
     else assert(false);
   } else if (scenario == "auth" || scenario == "expiry" || scenario == "capacity" || scenario == "limits" ||
              scenario == "malformed" || scenario == "credential-races" || scenario == "client-disconnect") {
