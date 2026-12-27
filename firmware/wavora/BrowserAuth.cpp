@@ -194,6 +194,13 @@ bool Sessions::authorize(Token const& token, uint64_t now, Token* csrf) {
   return true;
 }
 
+bool Sessions::authorizeWrite(Token const& token, Token const& csrf, uint64_t now) {
+  auto* entry = find(token);
+  if (!entry || !AdminAccess::equal(entry->csrf.bytes, csrf.bytes, kTokenBytes)) return false;
+  entry->seen = now;
+  return true;
+}
+
 bool Sessions::logout(Token const& token, Token const& csrf) {
   auto* entry = find(token);
   if (!entry || !AdminAccess::equal(entry->csrf.bytes, csrf.bytes, kTokenBytes)) return false;

@@ -46,5 +46,6 @@ extern const Device kDevices[kDeviceCount];
 
 const Device* findDeviceById(DeviceId id);
 const Device* findDeviceBySerialKey(char key);
+const char* deviceKey(DeviceId id);
 
 }  // namespace wavora

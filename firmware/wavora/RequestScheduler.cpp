@@ -1,31 +1,67 @@
 #include "RequestScheduler.h"
 
+#include <cstring>
+
 namespace wavora {
 
 constexpr size_t RequestScheduler::kPendingCapacity;
 constexpr size_t RequestScheduler::kResultCapacity;
 
+bool SubmissionKey::present() const {
+  for (const auto byte : bytes) if (byte != 0) return true;
+  return false;
+}
+
+bool SubmissionKey::operator==(const SubmissionKey& other) const {
+  return std::memcmp(bytes, other.bytes, sizeof(bytes)) == 0;
+}
+
 AdmissionResult RequestScheduler::submit(const LightingRequest& request) {
-  return enqueue(request, RequestOrigin::Serial);
+  return enqueue(request, RequestOrigin::Serial, {});
 }
 
 void RequestScheduler::setBootEpoch(uint64_t boot) {
   if (boot_ == 0) boot_ = boot;
 }
 
-HttpAdmission RequestScheduler::submitHttp(const LightingRequest& request) {
-  if (boot_ == 0) return {AdmissionStatus::InvalidRequest, {}};
-  const auto admission = enqueue(request, RequestOrigin::Http);
+HttpAdmission RequestScheduler::submitHttp(const LightingRequest& request, const SubmissionKey& key, uint64_t nowUs) {
+  if (boot_ == 0 || !request.valid()) return {AdmissionStatus::InvalidRequest, {}};
+  if (key.present()) {
+    expireHttp(nowUs);
+    auto match = [&](RequestId id, const LightingRequest& prior, HttpJobState state) -> HttpAdmission {
+      if (!request.sameAs(prior)) return {AdmissionStatus::InvalidRequest, {}, HttpJobState::Unknown, true};
+      return {AdmissionStatus::Accepted, {boot_, id}, state};
+    };
+    if (active_.id != kNoRequest && active_.key == key) {
+      return match(active_.id, active_.request, HttpJobState::Executing);
+    }
+    for (size_t offset = 0; offset < pendingCount_; ++offset) {
+      const auto& job = pending_[(head_ + offset) % kPendingCapacity];
+      if (job.key == key) return match(job.id, job.request, HttpJobState::Pending);
+    }
+    for (size_t offset = 0; offset < httpCount_; ++offset) {
+      const auto slot = (httpHead_ + offset) % kHttpHistoryCapacity;
+      const auto& job = httpHistory_[slot];
+      if (httpKeys_[slot] == key) {
+        return match(job.id, job.request,
+                     job.state == RequestState::Completed ? HttpJobState::Completed : HttpJobState::Failed);
+      }
+    }
+  }
+  const auto admission = enqueue(request, RequestOrigin::Http, key);
   return {admission.status, {admission.id == kNoRequest ? 0 : boot_, admission.id}};
 }
 
-AdmissionResult RequestScheduler::enqueue(const LightingRequest& request, RequestOrigin origin) {
+AdmissionResult RequestScheduler::enqueue(const LightingRequest& request, RequestOrigin origin,
+                                         const SubmissionKey& key) {
   if (!request.valid()) return {AdmissionStatus::InvalidRequest, kNoRequest};
   if (pendingCount_ == kPendingCapacity) return {AdmissionStatus::QueueFull, kNoRequest};
   // Never reuse an ID within this scheduler instance, even after consumption.
   if (nextId_ == kNoRequest) return {AdmissionStatus::IdExhausted, kNoRequest};
   const RequestId id = nextId_++;
-  pending_[(head_ + pendingCount_) % kPendingCapacity] = {id, request, origin};
+  auto& slot = pending_[(head_ + pendingCount_) % kPendingCapacity];
+  slot = {id, request, origin};
+  slot.key = key;
   ++pendingCount_;
   return {AdmissionStatus::Accepted, id};
 }
@@ -54,6 +90,7 @@ bool RequestScheduler::finish(RequestId id, const LightingOutcome& outcome,
     if (httpCount_ == kHttpHistoryCapacity) removeOldestHttp();
     const auto tail = (httpHead_ + httpCount_) % kHttpHistoryCapacity;
     httpHistory_[tail] = {id, state, outcome, active_.request, preference};
+    httpKeys_[tail] = active_.key;
     httpCompletedAt_[tail] = nowUs;
     ++httpCount_;
     active_ = {};
@@ -71,6 +108,7 @@ bool RequestScheduler::finish(RequestId id, const LightingOutcome& outcome,
 
 void RequestScheduler::removeOldestHttp() {
   httpRemoved_[httpRemovalNext_] = httpHistory_[httpHead_].id;
+  httpKeys_[httpHead_] = {};
   httpRemovalNext_ = (httpRemovalNext_ + 1) % kHttpRemovalCapacity;
   httpHead_ = (httpHead_ + 1) % kHttpHistoryCapacity;
   --httpCount_;

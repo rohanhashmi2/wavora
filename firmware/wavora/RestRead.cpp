@@ -7,7 +7,8 @@ namespace web {
 namespace {
 
 constexpr char kHex[] = "0123456789abcdef";
-constexpr size_t kEpochDigits = 16, kSequenceDigits = 8, kJobIdLength = kEpochDigits + 1 + kSequenceDigits;
+constexpr size_t kEpochDigits = 16, kSequenceDigits = 8;
+static_assert(kJobIdLength == kEpochDigits + 1 + kSequenceDigits, "Job ID width");
 constexpr size_t kMaxStringBytes = 64;  // Public labels are short, immutable UTF-8 strings.
 
 void hex(uint64_t value, char* output, size_t digits) {
@@ -39,10 +40,8 @@ void hexString(JsonWriter& json, uint64_t value, size_t digits) {
 }
 
 void jobId(JsonWriter& json, HttpJobId id) {
-  char text[kJobIdLength + 1]{};
-  hex(id.boot, text, kEpochDigits);
-  text[kEpochDigits] = '-';
-  hex(id.sequence, text + kEpochDigits + 1, kSequenceDigits);
+  char text[kJobIdLength + 1];
+  encodeJobId(id, text);
   json.string(text);
 }
 
@@ -50,17 +49,6 @@ template <typename Enum, size_t N>
 const char* nameOf(Enum value, const char* const (&names)[N]) {
   const auto i = static_cast<size_t>(value);
   return i < N ? names[i] : "unknown";
-}
-
-const char* deviceId(DeviceId id) {
-  // Explicit mapping, independent of registry order and user-facing labels.
-  switch (id) {
-    case DeviceId::CornerRight: return "corner-right";
-    case DeviceId::CornerLeft: return "corner-left";
-    case DeviceId::Spiral: return "spiral";
-    case DeviceId::LedStrip: return "led-strip";
-  }
-  return "unknown";
 }
 
 const char* power(EstimatedPower state) {
@@ -96,11 +84,6 @@ void nativeRange(JsonWriter& json, uint8_t count) {
   json.raw("{\"min\":0,\"max\":");
   json.number(count - 1);
   json.raw("}");
-}
-
-const char* jobState(HttpJobState state) {
-  static const char* const names[] = {"unknown", "expired", "pending", "executing", "completed", "failed"};
-  return nameOf(state, names);
 }
 
 const char* commandStatus(CommandStatus status) {
@@ -146,7 +129,7 @@ void execution(JsonWriter& json, const ExecutionResult& result) {
 
 void deviceResult(JsonWriter& json, DeviceId id, const char* status) {
   json.raw("{\"deviceId\":");
-  json.string(deviceId(id));
+  json.string(deviceKey(id));
   json.raw(",\"status\":");
   json.string(status);
 }
@@ -290,6 +273,18 @@ bool parseJobId(const char* text, HttpJobId& id) {
   return true;
 }
 
+void encodeJobId(HttpJobId id, char (&text)[kJobIdLength + 1]) {
+  hex(id.boot, text, kEpochDigits);
+  text[kEpochDigits] = '-';
+  hex(id.sequence, text + kEpochDigits + 1, kSequenceDigits);
+  text[kJobIdLength] = '\0';
+}
+
+const char* jobStateName(HttpJobState state) {
+  static const char* const names[] = {"unknown", "expired", "pending", "executing", "completed", "failed"};
+  return nameOf(state, names);
+}
+
 void writeDevices(JsonWriter& json) {
   json.raw("{\"devices\":[");
   for (size_t i = 0; i < kDeviceCount; ++i) {
@@ -297,7 +292,7 @@ void writeDevices(JsonWriter& json) {
     const auto& device = kDevices[i];
     const auto& caps = device.capabilities;
     json.raw("{\"id\":");
-    json.string(deviceId(device.id));
+    json.string(deviceKey(device.id));
     json.raw(",\"name\":");
     json.string(device.name);
     json.raw(",\"capabilities\":{\"power\":true,\"relativeBrightness\":");
@@ -337,7 +332,7 @@ void writeScenes(JsonWriter& json) {
       const auto id = kDevices[j].id;
       const auto& target = scene.targets[static_cast<size_t>(id)];
       json.raw("{\"deviceId\":");
-      json.string(deviceId(id));
+      json.string(deviceKey(id));
       json.raw(",\"power\":");
       json.string(target.on ? "on" : "off");
       json.raw(",\"brightnessPercent\":");
@@ -367,7 +362,7 @@ void writeLighting(JsonWriter& json, const LightingReadView& state) {
     const auto& device = kDevices[i];
     const auto& estimateState = state.snapshot.devices[static_cast<size_t>(device.id)];
     json.raw("{\"id\":");
-    json.string(deviceId(device.id));
+    json.string(deviceKey(device.id));
     json.raw(",\"power\":");
     estimate(json, power(estimateState.power));
     json.raw(",\"mode\":");
@@ -390,14 +385,14 @@ void writeJobs(JsonWriter& json, const HttpJobsView& view) {
   json.boolean(view.workerReady);
   json.raw(",\"idsAvailable\":");
   json.boolean(view.idsAvailable);
-  json.raw(",\"networkAdmission\":false},\"jobs\":[");
+  json.raw(",\"networkAdmission\":true},\"jobs\":[");
   for (size_t i = 0; i < view.count; ++i) {
     if (i) json.raw(",");
     const auto& item = view.jobs[i];
     json.raw("{\"id\":");
     jobId(json, {view.boot, item.sequence});
     json.raw(",\"status\":");
-    json.string(jobState(item.state));
+    json.string(jobStateName(item.state));
     json.raw("}");
   }
   json.raw("]}");
@@ -407,7 +402,7 @@ void writeJob(JsonWriter& json, HttpJobId id, HttpJobState state, const Finished
   json.raw("{\"id\":");
   jobId(json, id);
   json.raw(",\"status\":");
-  json.string(jobState(state));
+  json.string(jobStateName(state));
   if (state == HttpJobState::Completed || state == HttpJobState::Failed) terminalResult(json, result);
   json.raw("}");
 }

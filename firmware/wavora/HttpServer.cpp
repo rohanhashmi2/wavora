@@ -22,6 +22,7 @@
 #include "BrowserAuth.h"
 #include "BrowserPages.h"
 #include "RestRead.h"
+#include "RestWrite.h"
 #include "WifiManager.h"
 
 namespace wavora {
@@ -338,7 +339,7 @@ esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
   }
   if (!authorized) return error(request, "401 Unauthorized", "session_required");
   if (route == Route::Health) {
-    return reply(request, "200 OK", kJson, "{\"status\":\"ok\",\"lightingControl\":\"serial-only\"}\n");
+    return reply(request, "200 OK", kJson, "{\"status\":\"ok\",\"lightingControl\":\"serial-and-http\"}\n");
   }
   if (route != Route::Session) return readRest(request, route, generation);
   char encoded[web::kTokenHex + 1], body[128];
@@ -348,27 +349,111 @@ esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
   return reply(request, "200 OK", kJson, body);
 }
 
+esp_err_t mutate(httpd_req_t* request, web::MutationRoute route, uint32_t generation) {
+  web::Token token{}, csrf{};
+  const Wipe tokenWipe{&token, sizeof(token)}, csrfWipe{&csrf, sizeof(csrf)};
+  const auto cookie = header(request, "Cookie");
+  if (cookie.result != ESP_OK || !web::sessionCookie(cookie.text, cookie.size, token)) {
+    return error(request, "401 Unauthorized", "session_required");
+  }
+  if (!matches(header(request, "Content-Type"), "application/json", true) ||
+      header(request, "Content-Encoding").result != ESP_ERR_NOT_FOUND) {
+    return error(request, "415 Unsupported Media Type", "content_type");
+  }
+  if (request->content_len > web::kMutationBodyMax) {
+    return error(request, "413 Payload Too Large", "body_too_large");
+  }
+  SubmissionKey key;
+  const auto keyHeader = header(request, "Idempotency-Key");
+  if (keyHeader.result != ESP_OK || !web::parseSubmissionKey(keyHeader.text, keyHeader.size, key)) {
+    return error(request, "400 Bad Request", "invalid_submission_key");
+  }
+  const auto csrfHeader = header(request, "X-CSRF-Token");
+  const bool hasCsrf = csrfHeader.result == ESP_OK && web::decodeToken(csrfHeader.text, csrfHeader.size, csrf);
+  LightingRequest command;
+  {
+    char body[web::kMutationBodyMax];
+    const uint64_t start = timeMs();
+    size_t read = 0;
+    while (read < request->content_len) {
+      if (!live(generation)) return ESP_FAIL;
+      const auto remaining = request->content_len - read;
+      const int count = httpd_req_recv(request, body + read, remaining);
+      if (count == HTTPD_SOCK_ERR_TIMEOUT || (count > 0 && timeMs() - start >= 2000)) {
+        return error(request, "408 Request Timeout", "request_timeout");
+      }
+      if (count <= 0 || static_cast<size_t>(count) > remaining) return ESP_FAIL;
+      read += static_cast<size_t>(count);
+    }
+    if (!web::parseMutation(route, body, read, command)) return error(request, "400 Bad Request", "invalid_request");
+  }
+
+  bool authenticated = false, authorized = false;
+  WorkerHttpAdmission admission{false, {AdmissionStatus::InvalidRequest, {}}};
+  {
+    // Rotation takes this same lease. Validate the latest session generation
+    // after receiving the body and hold the lease across the queue insertion.
+    // The RF worker never takes the credential mutex or performs socket I/O.
+    AdminAccess access;
+    if (access && live(generation)) {
+      const auto available = access.available();
+      const auto now = timeMs();
+      sessions.refresh(now, access.generation(), generation);
+      authenticated = available && sessions.contains(token);
+      authorized = authenticated && hasCsrf && sessions.authorizeWrite(token, csrf, now);
+      auto* worker = static_cast<LightingWorker*>(request->user_ctx);
+      if (authorized && worker && live(generation)) admission = worker->submitHttp(command, key);
+    }
+  }
+  if (!live(generation)) return ESP_FAIL;
+  if (!authenticated) return error(request, "401 Unauthorized", "session_required");
+  if (!authorized) return error(request, "403 Forbidden", "invalid_csrf");
+  if (!admission.available) return error(request, "503 Service Unavailable", "worker_unavailable");
+  const auto& job = admission.job;
+  if (job.conflict) return error(request, "409 Conflict", "submission_key_conflict");
+  if (job.status == AdmissionStatus::QueueFull) return error(request, "503 Service Unavailable", "queue_full");
+  if (job.status == AdmissionStatus::IdExhausted) {
+    return error(request, "503 Service Unavailable", "request_ids_unavailable");
+  }
+  if (job.status != AdmissionStatus::Accepted) return error(request, "400 Bad Request", "invalid_request");
+
+  constexpr char kLocationPrefix[] = "/api/v1/jobs/";
+  char id[web::kJobIdLength + 1], location[sizeof(kLocationPrefix) + web::kJobIdLength], body[80];
+  web::encodeJobId(job.id, id);
+  std::memcpy(location, kLocationPrefix, sizeof(kLocationPrefix) - 1);
+  std::memcpy(location + sizeof(kLocationPrefix) - 1, id, sizeof(id));
+  const bool duplicate = job.existing != HttpJobState::Unknown;
+  std::snprintf(body, sizeof(body), "{\"id\":\"%s\",\"status\":\"%s\"}\n", id,
+                web::jobStateName(duplicate ? job.existing : HttpJobState::Pending));
+  if (httpd_resp_set_hdr(request, "Location", location) != ESP_OK) return ESP_FAIL;
+  return reply(request, duplicate ? "200 OK" : "202 Accepted", kJson, body);
+}
+
 esp_err_t handleRequest(httpd_req_t* request) {
   const auto generation = servingGeneration.load();
   if (!live(generation)) return ESP_FAIL;
   if (!allowedHost(request)) return error(request, "400 Bad Request", "invalid_host");
   const auto route = classify(request->uri);
+  const auto mutation = route == Route::Unknown ? web::mutationRoute(request->uri) : web::MutationRoute{};
+  const bool mutationPath = mutation.kind != web::MutationKind::None;
   const bool loginRequest = route == Route::Session && request->method == HTTP_POST;
   const bool logout = route == Route::Session && request->method == HTTP_DELETE;
+  const bool mutationRequest = mutationPath && request->method == HTTP_POST;
   if (header(request, "Transfer-Encoding").result != ESP_ERR_NOT_FOUND ||
       header(request, "Expect").result != ESP_ERR_NOT_FOUND ||
-      !validLength(request, loginRequest)) {
+      !validLength(request, loginRequest || mutationRequest)) {
     return error(request, "400 Bad Request", "invalid_framing");
   }
-  if (route == Route::Unknown) return error(request, "404 Not Found", "not_found");
-  if (request->method != HTTP_GET && !loginRequest && !logout) {
-    httpd_resp_set_hdr(request, "Allow", route == Route::Session ? "GET, POST, DELETE" : "GET");
+  if (route == Route::Unknown && !mutationPath) return error(request, "404 Not Found", "not_found");
+  if (!loginRequest && !logout && !mutationRequest && (mutationPath || request->method != HTTP_GET)) {
+    httpd_resp_set_hdr(request, "Allow", route == Route::Session ? "GET, POST, DELETE" : mutationPath ? "POST" : "GET");
     return error(request, "405 Method Not Allowed", "method_not_allowed");
   }
-  if ((loginRequest || logout) && !matches(header(request, "Origin"), web::kOrigin)) {
+  if ((loginRequest || logout || mutationRequest) && !matches(header(request, "Origin"), web::kOrigin)) {
     return error(request, "403 Forbidden", "invalid_origin");
   }
   if (loginRequest) return login(request, generation);
+  if (mutationRequest) return mutate(request, mutation, generation);
   if (route == Route::Script) return reply(request, "200 OK", "text/javascript; charset=utf-8", web::kScript);
   return readOrLogout(request, route, generation);
 }
@@ -385,7 +470,7 @@ esp_err_t startListener(httpd_handle_t* listener, struct ifreq& binding) {
   config.server_port = 80;
   config.max_open_sockets = 2;
   config.backlog_conn = 2;
-  config.max_uri_handlers = 3;  // One grouped GET dispatch and two explicit session methods.
+  config.max_uri_handlers = 3;  // Grouped GET/POST routing and one exact DELETE.
   config.max_uri_len = 128;
   config.max_req_hdr_len = 1024;
   config.max_resp_headers = 8;
@@ -430,9 +515,10 @@ void supervise(void* worker) {
     route.handler = handleRequest;
     route.user_ctx = worker;
     httpd_uri_t post = route;
-    post.uri = "/api/v1/session";
+    post.uri = "/api/v1/*";
     post.method = HTTP_POST;
     httpd_uri_t remove = post;
+    remove.uri = "/api/v1/session";
     remove.method = HTTP_DELETE;
     if (httpd_register_uri_handler(listener, &route) != ESP_OK ||
         httpd_register_uri_handler(listener, &post) != ESP_OK ||

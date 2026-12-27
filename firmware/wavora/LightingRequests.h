@@ -30,6 +30,7 @@ class LightingRequest {
   SceneId sceneId() const { return scene_; }
   CalibrationKind calibrationKind() const { return calibration_; }
   bool valid() const;
+  bool sameAs(const LightingRequest& other) const;
 
  private:
   friend LightingOutcome executeLightingRequest(CommandService&, const LightingRequest&);

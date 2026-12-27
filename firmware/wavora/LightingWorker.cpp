@@ -82,17 +82,20 @@ WorkerAdmission LightingWorker::submit(const LightingRequest& request) {
   return {true, result};
 }
 
-WorkerHttpAdmission LightingWorker::submitHttp(const LightingRequest& request) {
-  if (task_ == nullptr || !httpReady_) return {false, {AdmissionStatus::InvalidRequest, {}}};
-  HttpAdmission result;
+WorkerHttpAdmission LightingWorker::submitHttp(const LightingRequest& request, const SubmissionKey& key) {
+  if (task_ == nullptr) return {false, {AdmissionStatus::InvalidRequest, {}}};
+  HttpAdmission result{AdmissionStatus::InvalidRequest, {}};
   {
     const Lock lock(mutex_);
-    if (published_.health == WorkerHealth::InternalFault) {
+    if (published_.health != WorkerHealth::Ready) {
       return {false, {AdmissionStatus::InvalidRequest, {}}};
     }
-    result = scheduler_.submitHttp(request);
+    if (!httpReady_) return {true, {AdmissionStatus::IdExhausted, {}}};
+    result = scheduler_.submitHttp(request, key, monotonicUs());
   }
-  if (result.status == AdmissionStatus::Accepted) xTaskNotifyGive(task_);
+  if (result.status == AdmissionStatus::Accepted && result.existing == HttpJobState::Unknown) {
+    xTaskNotifyGive(task_);
+  }
   return {true, result};
 }
 

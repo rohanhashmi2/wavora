@@ -32,6 +32,9 @@ class JsonWriter {
 // Only the canonical 16-lowercase-hex epoch, hyphen, 8-lowercase-hex sequence
 // representation is accepted. Neither component can be zero.
 bool parseJobId(const char* text, HttpJobId& id);
+constexpr size_t kJobIdLength = 25;
+void encodeJobId(HttpJobId id, char (&text)[kJobIdLength + 1]);
+const char* jobStateName(HttpJobState state);
 
 void writeDevices(JsonWriter& json);
 void writeScenes(JsonWriter& json);

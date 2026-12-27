@@ -1584,6 +1584,26 @@ void httpWorkerConcurrency() {
     assert(serial.id != ids[0].sequence && serial.id != ids[1].sequence && serial.id != first.job.id.sequence);
   }
   assert(!worker.consumeNext(serial));
+
+  SubmissionKey key{};
+  key.bytes[0] = 1;
+  HttpAdmission duplicates[] = {{AdmissionStatus::InvalidRequest, {}}, {AdmissionStatus::InvalidRequest, {}}};
+  auto sameSubmission = [&](size_t index) {
+    const auto admission = worker.submitHttp(on, key);
+    assert(admission.available && admission.job.status == AdmissionStatus::Accepted);
+    duplicates[index] = admission.job;
+  };
+  std::thread c(sameSubmission, 0), d(sameSubmission, 1);
+  c.join();
+  d.join();
+  assert(duplicates[0].id.sequence == duplicates[1].id.sequence);
+  assert((duplicates[0].existing == HttpJobState::Pending) != (duplicates[1].existing == HttpJobState::Pending));
+  assert(worker.submitHttp(off, key).job.conflict && worker.status().queue.pendingCount == 1);
+  const auto sendsBeforeDuplicate = words.size();
+  expectSequence(1);
+  mock_rtos::task().pump();
+  assert(words.size() == sendsBeforeDuplicate + 1);
+  assert(worker.submitHttp(on, key).job.existing == HttpJobState::Completed);
 }
 
 }  // namespace

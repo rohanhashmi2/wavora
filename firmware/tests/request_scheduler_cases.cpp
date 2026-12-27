@@ -376,10 +376,13 @@ void httpIdentityBoundaries() {
   scheduler.setBootEpoch(61);
   scheduler.setBootEpoch(62);  // Cannot change the identity space after initialization.
   assert(submit(scheduler, request) == UINT32_MAX - 1);
-  const auto last = scheduler.submitHttp(request);
+  SubmissionKey key{};
+  key.bytes[0] = 1;
+  const auto last = scheduler.submitHttp(request, key);
   assert(last.status == AdmissionStatus::Accepted && last.id.boot == 61 && last.id.sequence == UINT32_MAX);
   assert(scheduler.submit(request).status == AdmissionStatus::IdExhausted);
   assert(scheduler.submitHttp(request).status == AdmissionStatus::IdExhausted);
+  assert(scheduler.submitHttp(request, key).existing == HttpJobState::Pending);
   FinishedRequest result{};
   assert(scheduler.lookupHttp({61, UINT32_MAX - 1}, 0, result) == HttpJobState::Unknown);
   assert(scheduler.lookupHttp({61, 0}, 0, result) == HttpJobState::Unknown);
@@ -389,11 +392,47 @@ void httpIdentityBoundaries() {
   const auto completedAt = UINT64_MAX - RequestScheduler::kHttpRetentionUs;
   assert(scheduler.finish(work.id, executeLightingRequest(service, work.request), TemperaturePreference::Warm, completedAt));
   assert(scheduler.lookupHttp(last.id, UINT64_MAX - 1, result) == HttpJobState::Completed);
+  assert(scheduler.submitHttp(request, key, UINT64_MAX - 1).existing == HttpJobState::Completed);
+  assert(scheduler.submitHttp(request, key, UINT64_MAX).status == AdmissionStatus::IdExhausted);
   assert(scheduler.lookupHttp(last.id, UINT64_MAX, result) == HttpJobState::Expired);
   RequestScheduler rebooted(UINT32_MAX);
   rebooted.setBootEpoch(62);
   assert(rebooted.submitHttp(request).id.sequence == last.id.sequence);
   assert(rebooted.lookupHttp(last.id, 0, result) == HttpJobState::Unknown);
+}
+
+void keyedEviction() {
+  CommandService service;
+  RequestScheduler scheduler;
+  scheduler.setBootEpoch(72);
+  const auto on = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  DeviceSelection one, two;
+  assert(one.add(DeviceId::CornerRight) && one.add(DeviceId::CornerLeft));
+  assert(two.add(DeviceId::CornerLeft) && two.add(DeviceId::CornerRight));
+  const auto target = LightingRequest::selectedTargets(one, LightingDimension::Brightness, 50);
+  const auto reordered = LightingRequest::selectedTargets(two, LightingDimension::Brightness, 50);
+  auto finish = [&](RequestId id) {
+    const auto work = start(scheduler, id);
+    assert(scheduler.finish(id, executeLightingRequest(service, work.request)));
+  };
+  SubmissionKey original{};
+  original.bytes[0] = 1;
+  const auto first = scheduler.submitHttp(target, original, 1);
+  assert(first.status == AdmissionStatus::Accepted && first.existing == HttpJobState::Unknown);
+  assert(scheduler.submitHttp(reordered, original, 1).id.sequence == first.id.sequence);
+  finish(first.id.sequence);
+  for (size_t i = 0; i < RequestScheduler::kHttpHistoryCapacity; ++i) {
+    SubmissionKey extra{};
+    extra.bytes[0] = static_cast<uint8_t>(i + 2);
+    const auto admission = scheduler.submitHttp(on, extra);
+    assert(admission.status == AdmissionStatus::Accepted);
+    finish(admission.id.sequence);
+  }
+  FinishedRequest view{};
+  assert(scheduler.lookupHttp(first.id, 1, view) == HttpJobState::Expired);
+  const auto reused = scheduler.submitHttp(reordered, original, 1);
+  assert(reused.status == AdmissionStatus::Accepted && reused.existing == HttpJobState::Unknown &&
+         reused.id.sequence != first.id.sequence);
 }
 
 void httpSummaryCapacity() {
@@ -449,10 +488,10 @@ RadioResult transmit(const Device& device, uint32_t word) {
 int main() {
   for (auto test : {invalidRequests, fifoAndBackpressure, executionUsesCurrentState, allActions,
                     queuedSceneAndPreference, partialResults, partialSceneAndBatch,
-                    mixedTransport, httpRetention, httpIdentityBoundaries, httpSummaryCapacity}) {
+                    mixedTransport, httpRetention, httpIdentityBoundaries, keyedEviction, httpSummaryCapacity}) {
     resetRadio();
     test();
   }
-  std::printf("Request scheduler checks passed: 11 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
+  std::printf("Request scheduler checks passed: 12 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
               sizeof(RequestScheduler), sizeof(LightingRequest), sizeof(LightingOutcome));
 }

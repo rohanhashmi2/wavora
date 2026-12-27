@@ -44,6 +44,16 @@ const Device kDevices[kDeviceCount] = {
   },
 };
 
+const char* deviceKey(DeviceId id) {
+  switch (id) {
+    case DeviceId::CornerRight: return "corner-right";
+    case DeviceId::CornerLeft: return "corner-left";
+    case DeviceId::Spiral: return "spiral";
+    case DeviceId::LedStrip: return "led-strip";
+  }
+  return "unknown";
+}
+
 const Device* findDeviceById(DeviceId id) {
   for (const Device& device : kDevices) {
     if (device.id == id) return &device;

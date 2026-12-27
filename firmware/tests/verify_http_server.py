@@ -22,6 +22,7 @@ def main():
             "error-route-failure", "stop-failure", "registration-cleanup-failure",
             "auth", "expiry", "capacity", "limits", "malformed", "credential-races", "client-disconnect",
             "rest-auth", "rest-schema", "rest-jobs",
+            "mutation-routes", "mutation-denied", "mutation-jobs",
         )),
         ("absent", None, ("disabled",)),
         ("ssid-only", '#define SECRET_SSID "mock"\n', ("disabled",)),
@@ -38,7 +39,7 @@ def main():
                      "LightingWorker.h", "DeviceSelection.h", "RfTransmitter.h", "RfProtocol.h"):
             shutil.copyfile(firmware / name, root / name)
         modules = ("Actions", "CommandResolver", "CommandService", "Devices", "LightingPlanner",
-                   "LightingRequests", "LightingState", "RequestScheduler", "RestRead", "Scenes")
+                   "LightingRequests", "LightingState", "RequestScheduler", "RestRead", "RestWrite", "Scenes")
         for module in modules:
             for suffix in (".h", ".cpp"):
                 name = module + suffix
@@ -131,7 +132,7 @@ def check_rest(scenario, docs):
         assert [j["id"][-8:] for j in jobs] == ["00000004", "00000006", "00000002", "00000003"]
         assert all(j["id"].startswith("fedcba9876543210-") and set(j) == {"id", "status"} for j in jobs)
         assert docs["list"]["queue"] == {"pendingCapacity": 4, "pendingAvailable": 2, "workerReady": True,
-                                         "idsAvailable": True, "networkAdmission": False}
+                                         "idsAvailable": True, "networkAdmission": True}
         assert docs["pending"] == jobs[1] and docs["executing"] == jobs[0]
         assert docs["done"]["result"] == {"kind": "individual", "status": "sent",
                                           "devices": [{"deviceId": ids[0], "status": "sent"}]}

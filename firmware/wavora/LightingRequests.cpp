@@ -89,6 +89,15 @@ bool LightingRequest::valid() const {
   }
 }
 
+bool LightingRequest::sameAs(const LightingRequest& other) const {
+  // Factories default unused fields; compare the canonical typed values, never
+  // padding or the JSON spelling/order that produced them.
+  return kind_ == other.kind_ && device_ == other.device_ && action_ == other.action_ &&
+         calibration_ == other.calibration_ && dimension_ == other.dimension_ &&
+         selection_ == other.selection_ && scene_ == other.scene_ &&
+         temperature_ == other.temperature_ && percent_ == other.percent_;
+}
+
 const CommandResult* LightingOutcome::individual() const {
   return kind_ == RequestKind::Individual ? &data_.individual : nullptr;
 }

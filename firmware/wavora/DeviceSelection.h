@@ -22,6 +22,7 @@ class DeviceSelection {
 
   bool contains(DeviceId id) const { return (bits_ & bitFor(id)) != 0; }
   bool empty() const { return bits_ == 0; }
+  bool operator==(const DeviceSelection& other) const { return bits_ == other.bits_; }
 
  private:
   static_assert(kDeviceCount <= 8, "Device selection must fit in one byte");

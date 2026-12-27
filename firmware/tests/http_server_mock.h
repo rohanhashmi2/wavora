@@ -48,14 +48,16 @@ struct httpd_req_t {
   const char* media = nullptr;
   const char* cookie = nullptr;
   const char* csrf = nullptr;
+  const char* submissionKey = nullptr;
   const char* expect = nullptr;
   const char* encoding = nullptr;
   uint32_t peer = 1;
   bool failSend = false;
   bool recvTimeout = false;
+  bool rotateDuringRead = false;
   bool chunkEnded = false;
   size_t chunkCalls = 0;
-  std::string input, setCookie, retry;
+  std::string input, setCookie, retry, location;
   std::string status, type, body, allow, connection, cache, policy;
 };
 struct httpd_uri_t {

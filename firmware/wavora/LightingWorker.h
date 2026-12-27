@@ -61,7 +61,7 @@ class LightingWorker {
  public:
   void start();
   WorkerAdmission submit(const LightingRequest& request);
-  WorkerHttpAdmission submitHttp(const LightingRequest& request);
+  WorkerHttpAdmission submitHttp(const LightingRequest& request, const SubmissionKey& key = {});
   HttpJobState lookupHttp(HttpJobId id, HttpJobView& view);
   LightingReadView readLighting();
   HttpJobsView readHttpJobs();

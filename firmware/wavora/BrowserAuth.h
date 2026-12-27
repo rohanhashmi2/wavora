@@ -30,6 +30,7 @@ class Sessions {
   Issue issue(uint64_t now, const AdminAccess& access, Token& token);
   bool contains(Token const& token) { return find(token) != nullptr; }
   bool authorize(Token const& token, uint64_t now, Token* csrf);
+  bool authorizeWrite(Token const& token, Token const& csrf, uint64_t now);
   bool logout(Token const& token, Token const& csrf);
   void revoke(Token const& token);
 

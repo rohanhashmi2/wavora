@@ -1,5 +1,6 @@
 #include "http_server_mock.h"
 #include "AdminAccess.h"
+#include "BrowserAuth.h"
 #include "HttpServer.h"
 #include "RestRead.h"
 #include "WifiManager.h"
@@ -51,6 +52,8 @@ RequestScheduler scheduler;
 CommandService service;
 RadioOutcome sendOutcome = RadioOutcome::Sent;
 unsigned workerReads;
+unsigned workerSubmissions, rfSends, sendFailureAt;
+bool mutationWorkerUnavailable, mutationIdsExhausted;
 
 struct EndTask {};
 
@@ -87,9 +90,10 @@ void finish() {
 
 void expectReply(httpd_req_t& request, const char* status) {
   const bool session = std::strcmp(request.uri, "/api/v1/session") == 0;
-  request.user_ctx = request.method == HTTP_GET ? route.user_ctx : nullptr;
+  const bool post = request.method == HTTP_POST && std::strncmp(request.uri, "/api/v1/", 8) == 0;
+  request.user_ctx = request.method == HTTP_GET ? route.user_ctx : post ? postRoute.user_ctx : nullptr;
   const auto result = request.method == HTTP_GET ? route.handler(&request) :
-      session && request.method == HTTP_POST ? postRoute.handler(&request) :
+      post ? postRoute.handler(&request) :
       session && request.method == HTTP_DELETE ? deleteRoute.handler(&request) :
       methodError(&request, HTTPD_405_METHOD_NOT_ALLOWED);
   assert(result == ESP_FAIL);  // Connection must close even on success.
@@ -170,7 +174,7 @@ std::string sessionGet(const std::string& cookie, const char* expected, bool hea
   assert(req.setCookie.empty());  // Read activity does not extend the browser's absolute cookie lifetime.
   if (std::strcmp(expected, "200 OK") != 0) return {};
   if (health) {
-    assert(req.body == "{\"status\":\"ok\",\"lightingControl\":\"serial-only\"}\n");
+    assert(req.body == "{\"status\":\"ok\",\"lightingControl\":\"serial-and-http\"}\n");
     return {};
   }
   const auto from = req.body.find("\"csrfToken\":\"");
@@ -516,9 +520,253 @@ void restJobs() {
   emit("scene", restGet("/api/v1/jobs/fedcba9876543210-0000000c", cookie, "200 OK").body);
 }
 
+constexpr char kKeyA[] = "11111111111111111111111111111111";
+constexpr char kKeyB[] = "22222222222222222222222222222222";
+constexpr char kKeyC[] = "33333333333333333333333333333333";
+constexpr char kActionPath[] = "/api/v1/devices/corner-right/actions";
+constexpr char kOn[] = "{\"action\":\"on\"}";
+
+httpd_req_t mutation(const char* path, const char* json, const std::string& cookie, const char* csrf,
+                     const char* key = kKeyA) {
+  httpd_req_t req;
+  req.method = HTTP_POST;
+  req.uri = path;
+  req.input = json;
+  req.media = "application/json";
+  req.origin = "http://wavora.local";
+  req.cookie = cookie.empty() ? nullptr : cookie.c_str();
+  req.csrf = csrf;
+  req.submissionKey = key;
+  return req;
+}
+
+void postMutation(httpd_req_t& req, const char* expected) {
+  req.content_len = req.input.size();
+  const auto length = std::to_string(req.content_len);
+  req.length = length.c_str();
+  expectReply(req, expected);
+  req.length = nullptr;
+  const bool accepted = std::strcmp(expected, "202 Accepted") == 0 || std::strcmp(expected, "200 OK") == 0;
+  assert(req.setCookie.empty() && accepted == !req.location.empty());
+  if (accepted) assert(req.body.find(req.location.substr(sizeof("/api/v1/jobs/") - 1)) != std::string::npos);
+}
+
+void startMock(ScheduledRequest& work, RequestId expected, RequestOrigin origin) {
+  assert(scheduler.startNext(work) == StartStatus::Started && work.id == expected && work.origin == origin);
+}
+
+void finishMock(const ScheduledRequest& work) {
+  assert(scheduler.finish(work.id, executeLightingRequest(service, work.request),
+                          service.temperaturePreference(), mock::now * 1000));
+}
+
+void mutationRoutes() {
+  provisioned = true;
+  scheduler.setBootEpoch(kBoot);
+  const auto cookie = logIn(1);
+  const auto csrf = sessionGet(cookie, "200 OK");
+  struct Case { const char* path; const char* json; RequestKind kind; };
+  constexpr Case cases[] = {
+    {kActionPath, kOn, RequestKind::Individual},
+    {"/api/v1/devices/corner-right/calibrations", "{\"kind\":\"full\"}", RequestKind::Calibration},
+    {"/api/v1/devices/corner-right/targets", "{\"percent\":50,\"dimension\":\"brightness\"}", RequestKind::Target},
+    {"/api/v1/targets", "{\"deviceIds\":[\"corner-left\",\"corner-right\"],\"dimension\":\"brightness\",\"percent\":100}",
+     RequestKind::SelectedTargets},
+    {"/api/v1/temperature-preference", "{\"preference\":\"neutral\",\"deviceIds\":[\"corner-right\"]}",
+     RequestKind::TemperaturePreference},
+    {"/api/v1/scenes/movie/activate", "{}", RequestKind::Scene},
+    {"/api/v1/master/power", "{\"power\":\"off\"}", RequestKind::All},
+  };
+  RequestId id = 0;
+  for (const auto& test : cases) {
+    const auto key = std::string(32, static_cast<char>('1' + id));
+    auto req = mutation(test.path, test.json, cookie, csrf.c_str(), key.c_str());
+    const auto before = rfSends;
+    postMutation(req, "202 Accepted");
+    assert(rfSends == before && req.body.find("\"status\":\"pending\"") != std::string::npos);
+    ScheduledRequest work{};
+    startMock(work, ++id, RequestOrigin::Http);
+    assert(work.request.kind() == test.kind);
+    finishMock(work);
+    assert(rfSends > before);
+    const auto result = restGet(req.location.c_str(), cookie, "200 OK").body;
+    assert(result.find("\"status\":\"completed\"") != std::string::npos);
+    assert(result == restGet(req.location.c_str(), cookie, "200 OK").body);
+  }
+  assert(service.temperaturePreference() == TemperaturePreference::Neutral);
+  for (const auto& item : kDevices) assert(service.estimatedState(item.id)->power == EstimatedPower::Off);
+}
+
+void mutationDenied() {
+  provisioned = true;
+  scheduler.setBootEpoch(kBoot);
+  const auto cookie = logIn(1), other = logIn(2);
+  const auto csrf = sessionGet(cookie, "200 OK"), wrongCsrf = sessionGet(other, "200 OK");
+  auto reject = [&](const char* path, const char* body) {
+    auto req = mutation(path, body, cookie, csrf.c_str());
+    postMutation(req, "400 Bad Request");
+  };
+  for (const char* body : {"{\"action\":\"raw\"}", "{\"action\":\"on\",\"word\":1}", "{\"action\":\"on\",\"action\":\"off\"}",
+      "{\"action\":\"on\",}", "{\"action\":\"\\u006fn\"}", "{\"action\":true}", "[]", "{\"action\":\"on\"}[]"}) {
+    reject(kActionPath, body);
+  }
+  for (const char* body : {"{\"dimension\":\"brightness\",\"percent\":-1}", "{\"dimension\":\"brightness\",\"percent\":101}",
+      "{\"dimension\":\"brightness\",\"percent\":01}", "{\"dimension\":\"temperature\",\"percent\":1e2}",
+      "{\"dimension\":\"color\",\"percent\":0}", "{\"dimension\":\"brightness\",\"percent\":50.0}"}) {
+    reject("/api/v1/devices/corner-right/targets", body);
+  }
+  for (const char* body : {"{\"dimension\":\"brightness\",\"percent\":50,\"deviceIds\":[]}",
+      "{\"dimension\":\"brightness\",\"percent\":50,\"deviceIds\":[\"spiral\",\"spiral\"]}",
+      "{\"dimension\":\"temperature\",\"percent\":0,\"deviceIds\":[\"unknown\"]}",
+      "{\"dimension\":\"brightness\",\"percent\":0,\"deviceIds\":[[\"spiral\"]]}",
+      "{\"dimension\":\"brightness\",\"percent\":0}"}) reject("/api/v1/targets", body);
+  reject("/api/v1/devices/Corner-right/actions", kOn);
+  reject("/api/v1/devices/corner%2dright/actions", kOn);
+  reject("/api/v1/master/power", "{\"power\":\"on\",\"deviceIds\":[\"spiral\"]}");
+  reject("/api/v1/scenes/Cozy/activate", "{}");
+  reject("/api/v1/scenes/cozy/activate", "{\"preference\":\"cool\"}");
+  reject("/api/v1/temperature-preference", "{\"preference\":\"cool\",\"deviceIds\":[]}");
+  reject("/api/v1/devices/spiral/calibrations", "{\"kind\":\"temperature\"}");
+  auto req = mutation(kActionPath, kOn, "", csrf.c_str());
+  postMutation(req, "401 Unauthorized");
+  const std::string invalidCookie = "wavora_session=" + std::string(wavora::web::kTokenHex, 'f');
+  req = mutation(kActionPath, kOn, invalidCookie, csrf.c_str());
+  postMutation(req, "401 Unauthorized");
+  req = mutation(kActionPath, kOn, cookie, nullptr);
+  postMutation(req, "403 Forbidden");
+  req = mutation(kActionPath, kOn, cookie, wrongCsrf.c_str());
+  postMutation(req, "403 Forbidden");
+  req = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  req.origin = "http://wavora.local:80";
+  postMutation(req, "403 Forbidden");
+  req.origin = "http://wavora.local";
+  req.host = "other.local";
+  postMutation(req, "400 Bad Request");
+  for (const auto* key : {static_cast<const char*>(nullptr), "00000000000000000000000000000000",
+                           "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "11111111111111111111111111111111,second"}) {
+    req = mutation(kActionPath, kOn, cookie, csrf.c_str(), key);
+    postMutation(req, "400 Bad Request");
+  }
+  req = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  req.media = "text/plain";
+  postMutation(req, "415 Unsupported Media Type");
+  req.media = "application/json";
+  req.encoding = "gzip";
+  postMutation(req, "415 Unsupported Media Type");
+  req.encoding = nullptr;
+  req.transfer = "chunked";
+  postMutation(req, "400 Bad Request");
+  req.transfer = nullptr;
+  req.input.assign(513, ' ');
+  postMutation(req, "413 Payload Too Large");
+  req = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  req.recvTimeout = true;
+  postMutation(req, "408 Request Timeout");
+  req = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  req.content_len = 100;
+  req.length = "100";
+  expectReply(req, "");  // Peer disconnected before the declared body was received.
+  req = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  req.rotateDuringRead = true;
+  postMutation(req, "401 Unauthorized");  // Credential epoch changed during body receipt.
+  const auto expired = logIn(3), expiredCsrf = sessionGet(expired, "200 OK");
+  mock::now += 7ULL * 24 * 60 * 60 * 1000;
+  req = mutation(kActionPath, kOn, expired, expiredCsrf.c_str());
+  postMutation(req, "401 Unauthorized");
+  assert(workerSubmissions == 0 && rfSends == 0 && scheduler.status().pendingCount == 0);
+
+  const auto fresh = logIn(4), freshCsrf = sessionGet(fresh, "200 OK");
+  mutationWorkerUnavailable = true;
+  req = mutation(kActionPath, kOn, fresh, freshCsrf.c_str());
+  postMutation(req, "503 Service Unavailable");
+  assert(req.body.find("worker_unavailable") != std::string::npos);
+  mutationWorkerUnavailable = false;
+  mutationIdsExhausted = true;
+  req = mutation(kActionPath, kOn, fresh, freshCsrf.c_str());
+  postMutation(req, "503 Service Unavailable");
+  assert(req.body.find("request_ids_unavailable") != std::string::npos);
+  assert(rfSends == 0 && scheduler.status().pendingCount == 0);
+}
+
+void mutationJobs() {
+  provisioned = true;
+  scheduler.setBootEpoch(kBoot);
+  const auto cookie = logIn(1), csrf = sessionGet(cookie, "200 OK");
+  const auto serial = LightingRequest::individual(DeviceId::Spiral, Action::On);
+  assert(scheduler.submit(serial).id == 1);
+  auto a = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  postMutation(a, "202 Accepted");
+  assert(scheduler.submit(serial).id == 3);
+  constexpr char powerPath[] = "/api/v1/master/power";
+  auto b = mutation(powerPath, "{\"power\":\"off\"}", cookie, csrf.c_str(), kKeyB);
+  postMutation(b, "202 Accepted");
+  auto overflow = mutation(kActionPath, kOn, cookie, csrf.c_str(), kKeyC);
+  postMutation(overflow, "503 Service Unavailable");
+  assert(overflow.body.find("queue_full") != std::string::npos);
+  auto same = mutation(kActionPath, " { \"action\" : \"on\" } ", cookie, csrf.c_str());
+  postMutation(same, "200 OK");
+  assert(same.location == a.location && same.body == a.body);
+  auto conflict = mutation(powerPath, "{\"power\":\"on\"}", cookie, csrf.c_str());
+  postMutation(conflict, "409 Conflict");
+  assert(conflict.body.find("submission_key_conflict") != std::string::npos);
+  assert(rfSends == 0);
+  ScheduledRequest work{};
+  startMock(work, 1, RequestOrigin::Serial); finishMock(work);
+  startMock(work, 2, RequestOrigin::Http);
+  auto active = mutation(kActionPath, kOn, cookie, csrf.c_str());
+  postMutation(active, "200 OK");
+  assert(active.location == a.location && active.body.find("\"executing\"") != std::string::npos);
+  finishMock(work);
+  startMock(work, 3, RequestOrigin::Serial); finishMock(work);
+  startMock(work, 4, RequestOrigin::Http);
+  sendOutcome = RadioOutcome::Uncertain;
+  sendFailureAt = rfSends + 2;
+  finishMock(work);
+  sendOutcome = RadioOutcome::Sent;
+  const auto failed = restGet(b.location.c_str(), cookie, "200 OK").body;
+  assert(failed.find("\"sent\"") != std::string::npos && failed.find("\"uncertain\"") != std::string::npos &&
+         failed.find("\"not_attempted\"") != std::string::npos && failed.find("\"failed\"") != std::string::npos);
+  assert(restGet(b.location.c_str(), cookie, "200 OK").body == failed);
+  auto duplicateFailure = mutation(powerPath, "{\"power\":\"off\"}", cookie, csrf.c_str(), kKeyB);
+  postMutation(duplicateFailure, "200 OK");
+  assert(duplicateFailure.location == b.location && duplicateFailure.body.find("\"failed\"") != std::string::npos);
+  assert(scheduler.status().pendingCount == 0 && rfSends == 5);
+
+  // An admitted request isn't cancelled by a lost reply or a subsequent rotation.
+  auto lost = mutation(kActionPath, kOn, cookie, csrf.c_str(), kKeyC);
+  lost.failSend = true;
+  rotateOnSend = true;  // The fake send asserts that the credential lease is already released.
+  postMutation(lost, "202 Accepted");
+  auto stale = mutation(kActionPath, kOn, cookie, csrf.c_str(), kKeyC);
+  postMutation(stale, "401 Unauthorized");
+  const auto fresh = logIn(2), freshCsrf = sessionGet(fresh, "200 OK");
+  auto deliberateRepeat = mutation(kActionPath, kOn, fresh, freshCsrf.c_str(), kKeyC);
+  postMutation(deliberateRepeat, "200 OK");
+  assert(deliberateRepeat.location == lost.location && scheduler.status().pendingCount == 1);
+  startMock(work, 5, RequestOrigin::Http); finishMock(work);
+  mock::now += RequestScheduler::kHttpRetentionUs / 1000;
+  auto expired = mutation(kActionPath, kOn, fresh, freshCsrf.c_str(), kKeyC);
+  postMutation(expired, "202 Accepted");
+  assert(expired.location != lost.location);
+  restGet(lost.location.c_str(), fresh, "410 Gone");
+  FinishedRequest serialResult{};
+  assert(scheduler.consumeOldest(serialResult) && serialResult.id == 1);
+  assert(scheduler.consumeOldest(serialResult) && serialResult.id == 3);
+  assert(!scheduler.consumeOldest(serialResult));
+}
+
 }  // namespace
 
 wavora::WifiStatus wavora::WifiManager::status() const { return wifiStatus; }
+
+wavora::WorkerHttpAdmission wavora::LightingWorker::submitHttp(const LightingRequest& request,
+                                                               const SubmissionKey& key) {
+  assert(credentialHeld);
+  ++workerSubmissions;
+  if (mutationWorkerUnavailable) return {false, {AdmissionStatus::InvalidRequest, {}}};
+  if (mutationIdsExhausted) return {true, {AdmissionStatus::IdExhausted, {}}};
+  return {true, scheduler.submitHttp(request, key, mock::now * 1000)};
+}
 
 wavora::LightingReadView wavora::LightingWorker::readLighting() {
   assert(!credentialHeld);
@@ -542,7 +790,10 @@ wavora::HttpJobState wavora::LightingWorker::lookupHttp(HttpJobId id, HttpJobVie
   return scheduler.lookupHttp(id, mock::now * 1000, view.result);
 }
 wavora::RadioResult wavora::rf::transmit(const Device&, uint32_t) {
-  return {sendOutcome, -82, -79, true};  // Diagnostic codes must never reach REST.
+  assert(!credentialHeld);
+  ++rfSends;
+  return {sendFailureAt == 0 || rfSends == sendFailureAt ? sendOutcome : RadioOutcome::Sent,
+          -82, -79, true};  // Diagnostic codes must never reach REST.
 }
 
 wavora::AdminAccess::AdminAccess() : locked_(!credentialBusy) {
@@ -650,8 +901,8 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t listener, const httpd_uri_t*
     assert(std::strcmp(value->uri, "/*") == 0);
     route = *value;
   } else {
-    assert(std::strcmp(value->uri, "/api/v1/session") == 0);
     assert(value->method == HTTP_POST || value->method == HTTP_DELETE);
+    assert(std::strcmp(value->uri, value->method == HTTP_POST ? "/api/v1/*" : "/api/v1/session") == 0);
     (value->method == HTTP_POST ? postRoute : deleteRoute) = *value;
   }
   return failRoute ? ESP_FAIL : ESP_OK;
@@ -670,6 +921,7 @@ esp_err_t httpd_req_get_hdr_value_str_ptr(httpd_req_t* req, const char* name, co
            headerName == "Content-Length" ? req->length : headerName == "Content-Type" ? req->media :
            headerName == "Origin" ? req->origin : headerName == "Cookie" ? req->cookie :
            headerName == "X-CSRF-Token" ? req->csrf : headerName == "Expect" ? req->expect :
+           headerName == "Idempotency-Key" ? req->submissionKey :
            headerName == "Content-Encoding" ? req->encoding : nullptr;
   if (!*value) return ESP_ERR_NOT_FOUND;
   *size = std::strlen(*value);
@@ -697,6 +949,7 @@ esp_err_t httpd_resp_send_chunk(httpd_req_t* req, const char* value, size_t size
   return ESP_OK;
 }
 esp_err_t httpd_resp_set_hdr(httpd_req_t* req, const char* name, const char* value) {
+  assert(!credentialHeld);
   const std::string header(name);
   if (header == "Allow") req->allow = value;
   if (header == "Connection") req->connection = value;
@@ -704,10 +957,16 @@ esp_err_t httpd_resp_set_hdr(httpd_req_t* req, const char* name, const char* val
   if (header == "Content-Security-Policy") req->policy = value;
   if (header == "Set-Cookie") req->setCookie = value;
   if (header == "Retry-After") req->retry = value;
+  if (header == "Location") req->location = value;
   return ESP_OK;
 }
 
 int httpd_req_recv(httpd_req_t* req, char* output, size_t size) {
+  assert(!credentialHeld);
+  if (req->rotateDuringRead) {
+    ++credentialGeneration;
+    req->rotateDuringRead = false;
+  }
   if (req->recvTimeout) return HTTPD_SOCK_ERR_TIMEOUT;
   if (req->input.empty()) return 0;
   const auto count = req->input.size() < size ? req->input.size() : size;
@@ -817,6 +1076,13 @@ int main(int argc, char** argv) {
     assert(starts == 1 && stops == 1 && occupied);
     httpd_req_t stale;
     expectReply(stale, "");
+  } else if (scenario.find("mutation-") == 0) {
+    poll(WifiState::Connected, 4);
+    settled(kServing);
+    if (scenario == "mutation-routes") mutationRoutes();
+    else if (scenario == "mutation-denied") mutationDenied();
+    else if (scenario == "mutation-jobs") mutationJobs();
+    else assert(false);
   } else if (scenario.find("rest-") == 0) {
     poll(WifiState::Connected, 4);
     settled(kServing);

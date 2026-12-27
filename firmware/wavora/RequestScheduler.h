@@ -11,6 +11,14 @@ enum class RequestState : uint8_t { Unknown, Pending, Executing, Completed, Fail
 enum class RequestOrigin : uint8_t { Serial, Http };
 enum class AdmissionStatus : uint8_t { Accepted, InvalidRequest, QueueFull, IdExhausted };
 enum class StartStatus : uint8_t { Started, Empty, Busy, ResultsFull };
+enum class HttpJobState : uint8_t { Unknown, Expired, Pending, Executing, Completed, Failed };
+
+struct SubmissionKey {
+  static constexpr size_t kBytes = 16;
+  uint8_t bytes[kBytes]{};
+  bool present() const;
+  bool operator==(const SubmissionKey& other) const;
+};
 
 struct AdmissionResult {
   AdmissionStatus status;
@@ -24,6 +32,7 @@ struct ScheduledRequest {
   RequestId id;
   LightingRequest request;
   RequestOrigin origin;
+  SubmissionKey key;
 };
 
 struct FinishedRequest {
@@ -40,11 +49,13 @@ struct HttpJobId {
 };
 
 struct HttpAdmission {
+  HttpAdmission(AdmissionStatus status, HttpJobId id, HttpJobState existing = HttpJobState::Unknown,
+                bool conflict = false) : status(status), id(id), existing(existing), conflict(conflict) {}
   AdmissionStatus status;
   HttpJobId id;  // Both fields zero unless accepted.
+  HttpJobState existing;  // Set for a successful deduplication match, not a new job.
+  bool conflict;
 };
-
-enum class HttpJobState : uint8_t { Unknown, Expired, Pending, Executing, Completed, Failed };
 
 struct HttpJobSummary {
   RequestId sequence;
@@ -70,7 +81,7 @@ class RequestScheduler {
   AdmissionResult submit(const LightingRequest& request);
   // Set once at boot. Zero leaves HTTP admission disabled.
   void setBootEpoch(uint64_t boot);
-  HttpAdmission submitHttp(const LightingRequest& request);
+  HttpAdmission submitHttp(const LightingRequest& request, const SubmissionKey& key = {}, uint64_t nowUs = 0);
   StartStatus startNext(ScheduledRequest& work);
   // HTTP completion and lookup use the same monotonic microsecond clock.
   bool finish(RequestId id, const LightingOutcome& outcome,
@@ -98,13 +109,14 @@ class RequestScheduler {
   Status status() const;
 
  private:
-  AdmissionResult enqueue(const LightingRequest& request, RequestOrigin origin);
+  AdmissionResult enqueue(const LightingRequest& request, RequestOrigin origin, const SubmissionKey& key);
   void expireHttp(uint64_t nowUs);
   void removeOldestHttp();
 
   ScheduledRequest pending_[kPendingCapacity]{};
   FinishedRequest results_[kResultCapacity]{};
   FinishedRequest httpHistory_[kHttpHistoryCapacity]{};
+  SubmissionKey httpKeys_[kHttpHistoryCapacity]{};
   uint64_t httpCompletedAt_[kHttpHistoryCapacity]{};
   RequestId httpRemoved_[kHttpRemovalCapacity]{};
   uint64_t boot_ = 0;
