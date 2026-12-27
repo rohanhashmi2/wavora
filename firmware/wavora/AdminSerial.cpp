@@ -1,4 +1,6 @@
 #include "AdminSerial.h"
+#include "AdminAccess.h"
+#include "SessionEntropy.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <Arduino.h>
@@ -6,6 +8,7 @@
 #include <bootloader_random.h>
 #include <cstring>
 #include <esp_random.h>
+#include <freertos/semphr.h>
 #include <mbedtls/platform_util.h>
 #include <nvs.h>
 #include <psa/crypto.h>
@@ -22,6 +25,10 @@ constexpr char kNamespace[] = "wavora-admin";
 constexpr unsigned kKeysPerBoot = 8;
 constexpr uint32_t kCooldownMs = 2000;
 constexpr uint32_t kAdminStackBytes = 6144;
+StaticSemaphore_t credentialMutexStorage;
+SemaphoreHandle_t credentialMutex;
+uint64_t credentialGeneration = 1;
+bool credentialAmbiguous = false;
 
 const char* keyName(Key key) {
   switch (key) {
@@ -64,7 +71,10 @@ class SdkCrypto final : public Crypto {
     // Enable the documented SAR entropy source only during this boot step.
     bootloader_random_enable();
     ready_ = psa_crypto_init() == PSA_SUCCESS;
-    if (ready_) esp_fill_random(keys_, sizeof(keys_));
+    if (ready_) {
+      esp_fill_random(keys_, sizeof(keys_));
+      seedSessionEntropy();
+    }
     bootloader_random_disable();
   }
 
@@ -116,7 +126,19 @@ void run(void*) {
     if (phase.load() != Phase::Queued) continue;
     heapBefore = ESP.getFreeHeap();
     const uint32_t start = millis();
-    outcome = execute(store, crypto, request, issued);
+    if (!credentialMutex || xSemaphoreTake(credentialMutex, portMAX_DELAY) != pdTRUE) {
+      outcome = {Result::StorageFailure, CredentialState::StorageFailure};
+    } else {
+      outcome = execute(store, crypto, request, issued);
+      const bool update = request.operation == Operation::Create || request.operation == Operation::Rotate ||
+                          request.operation == Operation::Recover;
+      if (outcome.result == Result::Saved || outcome.result == Result::StorageFailure) {
+        ++credentialGeneration;
+        if (outcome.result == Result::Saved) credentialAmbiguous = false;
+        else if (update) credentialAmbiguous = true;
+      }
+      xSemaphoreGive(credentialMutex);
+    }
     workMs = millis() - start;
     crypto.clear(&request, sizeof(request));
     heapAfter = ESP.getFreeHeap();
@@ -170,7 +192,61 @@ void rateLimit() {
 
 }  // namespace
 
-void prepareAdminSerial() { crypto.prepare(); }
+void prepareAdminSerial() {
+  credentialMutex = xSemaphoreCreateMutexStatic(&credentialMutexStorage);
+  crypto.prepare();
+}
+
+AdminAccess::AdminAccess()
+    : locked_(credentialMutex && xSemaphoreTake(credentialMutex, 0) == pdTRUE) {}
+
+AdminAccess::~AdminAccess() {
+  if (locked_) xSemaphoreGive(credentialMutex);
+}
+
+bool AdminAccess::available() const {
+  if (!locked_ || credentialAmbiguous || !crypto.ready() || !sessionEntropyReady()) return false;
+  NvsStore store;
+  Request status{};
+  status.operation = Operation::Status;
+  IssuedKey unused{};
+  const auto current = execute(store, crypto, status, unused);
+  if (current.state != CredentialState::Valid) ++credentialGeneration;
+  return current.state == CredentialState::Valid;
+}
+
+admin::Outcome AdminAccess::verify(const uint8_t* key) const {
+  if (!locked_ || credentialAmbiguous || !crypto.ready() || !sessionEntropyReady()) {
+    return {Result::StorageFailure, CredentialState::StorageFailure};
+  }
+  NvsStore store;
+  Request login{};
+  login.operation = Operation::Verify;
+  login.hasCurrent = true;
+  std::memcpy(login.current, key, sizeof(login.current));
+  IssuedKey unused{};
+  const auto result = execute(store, crypto, login, unused);
+  crypto.clear(&login, sizeof(login));
+  if (result.state != CredentialState::Valid || result.result == Result::CryptoFailure) {
+    ++credentialGeneration;
+  }
+  return result;
+}
+
+uint64_t AdminAccess::generation() const { return locked_ ? credentialGeneration : 0; }
+
+bool AdminAccess::random(uint8_t* output, size_t size) const {
+  if (!locked_ || !sessionEntropyReady()) return false;
+  if (drawSessionEntropy(output, size)) return true;
+  ++credentialGeneration;
+  return false;
+}
+
+bool AdminAccess::equal(const uint8_t* a, const uint8_t* b, size_t size) {
+  return crypto.equal(a, b, size);
+}
+
+void AdminAccess::clear(void* bytes, size_t size) { crypto.clear(bytes, size); }
 
 void pollAdminSerial() {
   if (input.expire(millis(), crypto) == InputEvent::TimedOut) {

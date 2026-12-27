@@ -7,7 +7,7 @@ namespace wavora {
 class WifiManager;
 
 enum class HttpServerState : uint8_t {
-  WaitingForStation, Starting, Locked, StartFailed, StopFailed, TaskFailed
+  WaitingForStation, Starting, Serving, StartFailed, StopFailed, TaskFailed
 };
 
 // The Arduino loop only publishes station changes; the supervisor owns the

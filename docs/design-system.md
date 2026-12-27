@@ -5,12 +5,13 @@ Brand: **wavora.** / **Atmosphere, engineered.** Warm, quiet, practical; a light
 ## Tokens
 Define semantic CSS custom properties, consumed by Tailwind or shared styles. Avoid raw hex in individual components.
 
-| Token | Proposed value | Purpose |
+| Token | Value | Purpose |
 |---|---|---|
 | background | #171715 | page |
 | surface | #252522 | card |
 | surface-raised | #30302C | hover / nested surface |
-| border | #45443E | outlines |
+| input-surface | #1E1E1C | text inputs, including autofill where supported |
+| border | #3A3A35 | subtle card and control outlines |
 | text | #F2EDE5 | primary |
 | muted | #BDB8AD | secondary |
 | accent | #E9B779 | warm amber accent |
@@ -21,7 +22,12 @@ Define semantic CSS custom properties, consumed by Tailwind or shared styles. Av
 | danger | #F0A3A3 | error |
 | focus | #F4CF99 | visible focus |
 
-Use 4/8/12/16/24/32 px spacing; 12 px card radius, 8 px control radius, full pill for a toggle only where appropriate. Use a single sans-serif family (system stack acceptable); 14–16px body, 12–14px supporting, 24–32px page title. Use Lucide icons consistently (install only if not already available). Target WCAG AA contrast; test text, focus, disabled and selected states. Minimum target 44x44px wherever practical.
+Use 4/8/12/16/24/32 px spacing; `radius-card` is 16 px and `radius-control` is 8 px. Reserve full pills for suitable toggle controls. Use the system sans-serif stack for authentication; use 14–16 px body text, 12–14 px supporting text and 24–32 px page titles. Use Lucide icons consistently where needed in the dashboard. Target WCAG AA contrast; test text, focus, disabled and selected states. Minimum target 44x44px wherever practical.
+
+## Authentication cards
+Use one responsive card for sign-in, signed-in, and locked states, with 24–32 px inner padding. Center it on both axes with page padding and room to scroll on short screens. Center the **Wavora** heading, subtitle, and descriptions; keep field labels start-aligned. The sign-in subtitle is **Sign in to your lighting hub**. The browser field is labeled **Password** and has `autocomplete="current-password"`; it still accepts the generated access key. Preserve the username and password field identities and browser/Apple Passwords affordances when styling dark autofill.
+
+Place the trusted-LAN and unencrypted HTTP notice in a smaller, centered, muted footer below the action and feedback. While submitting, disable the action and show the CSS-only circular indicator with **Signing in…** or **Signing out…** inside the button. Under reduced motion keep the indicator still; the text always conveys progress. Announce loading as status and present errors separately as alerts. Reserve one line for errors and let longer messages wrap and expand naturally. Keep the focus outline independent of subtle input borders.
 
 ## Dashboard hierarchy
 One Living Room page: compact brand + hub connection, active count, All On/Off; scene grid; global brightness and temperature; four device cards with advanced controls collapsed. Mobile single column; wide displays balanced two-column controls. Avoid redundant copy, ornamental badges, fake metrics, and gratuitous gradients; optional simple room illustration only if it helps.

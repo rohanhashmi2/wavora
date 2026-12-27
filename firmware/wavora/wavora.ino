@@ -354,7 +354,7 @@ static void reportNetwork() {
       Serial.println(status.state == WifiState::Disabled ? "HTTP: disabled." : "HTTP: waiting for station IPv4.");
       break;
     case HttpServerState::Starting: Serial.println("HTTP: starting."); break;
-    case HttpServerState::Locked: Serial.println("HTTP: listening; setup locked."); break;
+    case HttpServerState::Serving: Serial.println("HTTP: listening."); break;
     case HttpServerState::StartFailed: Serial.println("HTTP: start failed; waiting for a new station address."); break;
     case HttpServerState::StopFailed: Serial.println("HTTP: stop failed; restart halted until reboot."); break;
     case HttpServerState::TaskFailed: Serial.println("HTTP: supervisor unavailable until reboot."); break;

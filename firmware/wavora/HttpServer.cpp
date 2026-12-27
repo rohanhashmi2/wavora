@@ -8,12 +8,19 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <atomic>
+#include <cinttypes>
+#include <cstdio>
 #include <cstring>
 #include <esp_http_server.h>
+#include <esp_timer.h>
 #include <freertos/queue.h>
 #include <net/if.h>
+#include <netinet/in.h>
 #include <strings.h>
+#include <sys/socket.h>
 
+#include "BrowserAuth.h"
+#include "BrowserPages.h"
 #include "WifiManager.h"
 
 namespace wavora {
@@ -21,7 +28,7 @@ namespace {
 
 constexpr uint32_t kPollMs = 100;
 constexpr uint32_t kSupervisorStackBytes = 4096;
-constexpr uint32_t kServerStackBytes = 4096;
+constexpr uint32_t kServerStackBytes = 6144;
 constexpr bool kNetworkConfigured = (SECRET_SSID)[0] != '\0' && (SECRET_PASS)[0] != '\0';
 
 struct StationTarget {
@@ -36,53 +43,266 @@ alignas(StationTarget) uint8_t mailboxStorage[sizeof(StationTarget)];
 std::atomic<uint32_t> desiredGeneration{0};
 std::atomic<uint32_t> servingGeneration{0};
 std::atomic<HttpServerState> state{HttpServerState::WaitingForStation};
+web::Sessions sessions;
+web::LoginLimit loginLimit;
 
-bool allowedHost(httpd_req_t* request) {
-  const char* host = nullptr;
+struct Header {
+  const char* text = nullptr;
   size_t size = 0;
-  if (httpd_req_get_hdr_value_str_ptr(request, "Host", &host, &size) != ESP_OK) return false;
-  constexpr char kHost[] = "wavora.local";
-  constexpr char kHostWithPort[] = "wavora.local:80";
-  return (size == sizeof(kHost) - 1 && strncasecmp(host, kHost, size) == 0) ||
-         (size == sizeof(kHostWithPort) - 1 && strncasecmp(host, kHostWithPort, size) == 0);
+  esp_err_t result = ESP_ERR_NOT_FOUND;
+};
+
+struct Wipe {
+  void* data;
+  size_t size;
+  ~Wipe() { AdminAccess::clear(data, size); }
+};
+
+Header header(httpd_req_t* request, const char* name) {
+  Header value;
+  value.result = httpd_req_get_hdr_value_str_ptr(request, name, &value.text, &value.size);
+  return value;
 }
 
-esp_err_t respond(httpd_req_t* request, const char* status, const char* type, const char* body) {
+bool matches(Header value, const char* expected, bool insensitive = false) {
+  return value.result == ESP_OK && value.size == std::strlen(expected) &&
+         (insensitive ? strncasecmp(value.text, expected, value.size)
+                      : std::memcmp(value.text, expected, value.size)) == 0;
+}
+
+bool allowedHost(httpd_req_t* request) {
+  const auto host = header(request, "Host");
+  return matches(host, "wavora.local", true) || matches(host, "wavora.local:80", true);
+}
+
+uint64_t timeMs() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000; }
+
+bool live(uint32_t generation) {
+  return generation != 0 && generation == desiredGeneration.load();
+}
+
+constexpr char kJson[] = "application/json";
+constexpr char kHtml[] = "text/html; charset=utf-8";
+constexpr char kClearCookie[] = "wavora_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+
+bool send(httpd_req_t* request, const char* status, const char* type, const char* body,
+          const char* cookie = nullptr) {
   httpd_resp_set_status(request, status);
   httpd_resp_set_type(request, type);
-  httpd_resp_set_hdr(request, "Connection", "close");
-  httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-  httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
-  httpd_resp_sendstr(request, request->method == HTTP_HEAD ? "" : body);
-  return ESP_FAIL;  // Close after sending; never drain or reuse an unexpected request body.
+  return httpd_resp_set_hdr(request, "Connection", "close") == ESP_OK &&
+         httpd_resp_set_hdr(request, "Cache-Control", "no-store") == ESP_OK &&
+         httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff") == ESP_OK &&
+         httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer") == ESP_OK &&
+         httpd_resp_set_hdr(request, "Content-Security-Policy",
+             std::strcmp(type, kHtml) == 0 && body != web::kLockedPage
+             ? "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; "
+               "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+             : "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'") == ESP_OK &&
+         (!cookie || httpd_resp_set_hdr(request, "Set-Cookie", cookie) == ESP_OK) &&
+         httpd_resp_sendstr(request, request->method == HTTP_HEAD ? "" : body) == ESP_OK;
+}
+
+esp_err_t reply(httpd_req_t* request, const char* status, const char* type, const char* body,
+                const char* cookie = nullptr) {
+  send(request, status, type, body, cookie);
+  return ESP_FAIL;  // Always close: never reuse a socket with an unexpected unread body.
+}
+
+esp_err_t error(httpd_req_t* request, const char* status, const char* code) {
+  char body[96];
+  std::snprintf(body, sizeof(body), "{\"error\":{\"code\":\"%s\"}}\n", code);
+  return reply(request, status, kJson, body);
+}
+
+bool validLength(httpd_req_t* request, bool required) {
+  const auto length = header(request, "Content-Length");
+  if (length.result == ESP_ERR_NOT_FOUND) return !required && request->content_len == 0;
+  if (length.result != ESP_OK || length.size == 0 || length.size > 10) return false;
+  size_t number = 0;
+  for (size_t i = 0; i < length.size; ++i) {
+    const char c = length.text[i];
+    if (c < '0' || c > '9' || number > (SIZE_MAX - static_cast<unsigned>(c - '0')) / 10) return false;
+    number = number * 10 + static_cast<unsigned>(c - '0');
+  }
+  return number == request->content_len && (required ? number > 0 : number == 0);
+}
+
+bool peerAddress(httpd_req_t* request, uint32_t& address) {
+  sockaddr_storage peer{};
+  socklen_t length = sizeof(peer);
+  const int fd = httpd_req_to_sockfd(request);
+  if (fd < 0 || getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &length) != 0) return false;
+  if (peer.ss_family == AF_INET && length >= sizeof(sockaddr_in)) {
+    sockaddr_in ipv4{};
+    std::memcpy(&ipv4, &peer, sizeof(ipv4));
+    address = ipv4.sin_addr.s_addr;
+    return true;
+  }
+  if (peer.ss_family == AF_INET6 && length >= sizeof(sockaddr_in6)) {
+    sockaddr_in6 ipv6{};
+    std::memcpy(&ipv6, &peer, sizeof(ipv6));
+    if (IN6_IS_ADDR_V4MAPPED(&ipv6.sin6_addr)) {
+      std::memcpy(&address, ipv6.sin6_addr.s6_addr + 12, sizeof(address));
+      return true;
+    }
+  }
+  return false;
+}
+
+esp_err_t login(httpd_req_t* request, uint32_t generation) {
+  if (!matches(header(request, "Content-Type"), "application/json", true) ||
+      header(request, "Content-Encoding").result != ESP_ERR_NOT_FOUND) {
+    return error(request, "415 Unsupported Media Type", "content_type");
+  }
+  if (request->content_len > web::kLoginBodyMax) {
+    return error(request, "413 Payload Too Large", "body_too_large");
+  }
+  uint32_t peer;
+  if (!peerAddress(request, peer)) return ESP_FAIL;
+  if (!loginLimit.admit(peer, timeMs())) {
+    httpd_resp_set_hdr(request, "Retry-After", "60");
+    return error(request, "429 Too Many Requests", "rate_limited");
+  }
+  web::Login loginInput{};
+  const Wipe loginWipe{&loginInput, sizeof(loginInput)};
+  {
+    char body[web::kLoginBodyMax];
+    const Wipe bodyWipe{body, sizeof(body)};
+    const auto start = timeMs();
+    size_t read = 0;
+    while (read < request->content_len) {
+      const auto remaining = request->content_len - read;
+      const int count = httpd_req_recv(request, body + read, remaining);
+      if (count == HTTPD_SOCK_ERR_TIMEOUT || (count > 0 && timeMs() - start >= 2000)) {
+        return error(request, "408 Request Timeout", "request_timeout");
+      }
+      if (count <= 0 || static_cast<size_t>(count) > remaining) return ESP_FAIL;
+      read += static_cast<size_t>(count);
+    }
+    if (!web::parseLogin(body, read, loginInput)) return error(request, "400 Bad Request", "invalid_json");
+  }
+  if (!live(generation)) return ESP_FAIL;
+
+  web::Token session{};
+  const Wipe sessionWipe{&session, sizeof(session)};
+  enum class Decision { Busy, Denied, Full, Issued, Unavailable };
+  Decision decision = Decision::Busy;
+  {
+    AdminAccess access;
+    if (access) {
+      const uint64_t now = timeMs();
+      const auto result = access.verify(loginInput.key);
+      sessions.refresh(now, access.generation(), generation);
+      if (result.state != admin::CredentialState::Valid || result.result == admin::Result::CryptoFailure) {
+        decision = Decision::Unavailable;
+      } else if (!loginInput.admin || result.result != admin::Result::Verified) {
+        decision = Decision::Denied;
+      } else if (live(generation)) {
+        const auto issued = sessions.issue(now, access, session);
+        decision = issued == web::Sessions::Issue::Ok ? Decision::Issued :
+                   issued == web::Sessions::Issue::Full ? Decision::Full : Decision::Unavailable;
+      }
+    }
+  }
+  AdminAccess::clear(&loginInput, sizeof(loginInput));
+  if (!live(generation)) {
+    if (decision == Decision::Issued) sessions.revoke(session);
+    return ESP_FAIL;
+  }
+  if (decision == Decision::Denied) return error(request, "401 Unauthorized", "invalid_credentials");
+  if (decision == Decision::Full) return error(request, "409 Conflict", "session_capacity");
+  if (decision != Decision::Issued) return error(request, "503 Service Unavailable", "auth_unavailable");
+
+  char encoded[web::kTokenHex + 1], cookie[160];
+  const Wipe encodedWipe{encoded, sizeof(encoded)}, cookieWipe{cookie, sizeof(cookie)};
+  web::encodeToken(session, encoded);
+  const int written = std::snprintf(cookie, sizeof(cookie),
+      "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%" PRIu64,
+      web::kCookieName, encoded, web::kSessionLifetimeSeconds);
+  if (written < 0 || static_cast<size_t>(written) >= sizeof(cookie)) {
+    sessions.revoke(session);
+    return error(request, "503 Service Unavailable", "auth_unavailable");
+  }
+  if (!send(request, "200 OK", kJson, "{\"authenticated\":true}\n", cookie)) sessions.revoke(session);
+  return ESP_FAIL;
+}
+
+enum class Route { Root, Script, Session, Health, Unknown };
+
+esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
+  web::Token token{}, csrf{};
+  const Wipe tokenWipe{&token, sizeof(token)}, csrfWipe{&csrf, sizeof(csrf)};
+  const auto cookie = header(request, "Cookie");
+  const bool hasToken = cookie.result == ESP_OK && web::sessionCookie(cookie.text, cookie.size, token);
+  if (route != Route::Root && !hasToken) return error(request, "401 Unauthorized", "session_required");
+  const bool logout = request->method == HTTP_DELETE;
+  const auto csrfHeader = logout ? header(request, "X-CSRF-Token") : Header{};
+  const bool hasCsrf = csrfHeader.result == ESP_OK && web::decodeToken(csrfHeader.text, csrfHeader.size, csrf);
+  bool available = false, authorized = false, loggedOut = false;
+  {
+    AdminAccess access;
+    if (access && live(generation)) {
+      available = access.available();
+      const auto now = timeMs();
+      sessions.refresh(now, access.generation(), generation);
+      if (available && hasToken) {
+        if (logout) {
+          // A failed CSRF check must not refresh idle expiry.
+          authorized = sessions.contains(token);
+          loggedOut = authorized && hasCsrf && sessions.logout(token, csrf);
+        } else {
+          authorized = sessions.authorize(token, now, route == Route::Session ? &csrf : nullptr);
+        }
+      }
+    }
+  }
+  if (!live(generation)) return ESP_FAIL;
+  if (route == Route::Root) {
+    const char* page = !available ? web::kLockedPage : authorized ? web::kSignedInPage : web::kLoginPage;
+    return reply(request, "200 OK", kHtml, page);
+  }
+  if (logout) {
+    if (loggedOut) return reply(request, "200 OK", kJson, "{\"authenticated\":false}\n", kClearCookie);
+    return !authorized ? error(request, "401 Unauthorized", "session_required")
+                       : error(request, "403 Forbidden", "logout_denied");
+  }
+  if (!authorized) return error(request, "401 Unauthorized", "session_required");
+  if (route == Route::Health) {
+    return reply(request, "200 OK", kJson, "{\"status\":\"ok\",\"lightingControl\":\"serial-only\"}\n");
+  }
+  char encoded[web::kTokenHex + 1], body[128];
+  const Wipe encodedWipe{encoded, sizeof(encoded)}, bodyWipe{body, sizeof(body)};
+  web::encodeToken(csrf, encoded);
+  std::snprintf(body, sizeof(body), "{\"authenticated\":true,\"csrfToken\":\"%s\"}\n", encoded);
+  return reply(request, "200 OK", kJson, body);
 }
 
 esp_err_t handleRequest(httpd_req_t* request) {
-  const auto current = servingGeneration.load();
-  if (current == 0 || current != desiredGeneration.load()) return ESP_FAIL;
-
-  constexpr char kPlain[] = "text/plain; charset=utf-8";
-  if (!allowedHost(request)) return respond(request, "400 Bad Request", kPlain, "Invalid Host.\n");
-
-  const char* transfer = nullptr;
-  size_t transferSize = 0;
-  if (request->content_len != 0 ||
-      httpd_req_get_hdr_value_str_ptr(request, "Transfer-Encoding", &transfer, &transferSize) != ESP_ERR_NOT_FOUND) {
-    return respond(request, "400 Bad Request", kPlain, "Request bodies are not supported.\n");
+  const auto generation = servingGeneration.load();
+  if (!live(generation)) return ESP_FAIL;
+  if (!allowedHost(request)) return error(request, "400 Bad Request", "invalid_host");
+  const auto route = std::strcmp(request->uri, "/") == 0 ? Route::Root :
+                     std::strcmp(request->uri, "/auth.js") == 0 ? Route::Script :
+                     std::strcmp(request->uri, "/api/v1/session") == 0 ? Route::Session :
+                     std::strcmp(request->uri, "/api/v1/health") == 0 ? Route::Health : Route::Unknown;
+  const bool loginRequest = route == Route::Session && request->method == HTTP_POST;
+  const bool logout = route == Route::Session && request->method == HTTP_DELETE;
+  if (header(request, "Transfer-Encoding").result != ESP_ERR_NOT_FOUND ||
+      header(request, "Expect").result != ESP_ERR_NOT_FOUND ||
+      !validLength(request, loginRequest)) {
+    return error(request, "400 Bad Request", "invalid_framing");
   }
-  if (std::strcmp(request->uri, "/") != 0) {
-    return respond(request, "404 Not Found", kPlain, "Not found.\n");
+  if (route == Route::Unknown) return error(request, "404 Not Found", "not_found");
+  if (request->method != HTTP_GET && !loginRequest && !logout) {
+    httpd_resp_set_hdr(request, "Allow", route == Route::Session ? "GET, POST, DELETE" : "GET");
+    return error(request, "405 Method Not Allowed", "method_not_allowed");
   }
-  if (request->method != HTTP_GET) {
-    httpd_resp_set_hdr(request, "Allow", "GET");
-    return respond(request, "405 Method Not Allowed", kPlain, "Use GET.\n");
+  if ((loginRequest || logout) && !matches(header(request, "Origin"), web::kOrigin)) {
+    return error(request, "403 Forbidden", "invalid_origin");
   }
-  httpd_resp_set_hdr(request, "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
-  return respond(request, "200 OK", "text/html; charset=utf-8",
-                 "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
-                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-                 "<title>Wavora - Setup locked</title><h1>Wavora setup is locked</h1>"
-                 "<p>Authentication is not yet configured. Lighting control is not available over HTTP.</p></html>\n");
+  if (loginRequest) return login(request, generation);
+  if (route == Route::Script) return reply(request, "200 OK", "text/javascript; charset=utf-8", web::kScript);
+  return readOrLogout(request, route, generation);
 }
 
 esp_err_t rejectMethod(httpd_req_t* request, httpd_err_code_t) {
@@ -97,10 +317,10 @@ esp_err_t startListener(httpd_handle_t* listener, struct ifreq& binding) {
   config.server_port = 80;
   config.max_open_sockets = 2;
   config.backlog_conn = 2;
-  config.max_uri_handlers = 1;
+  config.max_uri_handlers = 3;
   config.max_uri_len = 128;
   config.max_req_hdr_len = 1024;
-  config.max_resp_headers = 6;
+  config.max_resp_headers = 8;
   config.recv_wait_timeout = 2;
   config.send_wait_timeout = 2;
   config.lru_purge_enable = false;
@@ -140,14 +360,21 @@ void supervise(void*) {
     route.uri = "/*";
     route.method = HTTP_GET;
     route.handler = handleRequest;
+    httpd_uri_t post = route;
+    post.uri = "/api/v1/session";
+    post.method = HTTP_POST;
+    httpd_uri_t remove = post;
+    remove.method = HTTP_DELETE;
     if (httpd_register_uri_handler(listener, &route) != ESP_OK ||
+        httpd_register_uri_handler(listener, &post) != ESP_OK ||
+        httpd_register_uri_handler(listener, &remove) != ESP_OK ||
         httpd_register_err_handler(listener, HTTPD_405_METHOD_NOT_ALLOWED, rejectMethod) != ESP_OK) {
       if (stopListener(listener)) state.store(HttpServerState::StartFailed);
       continue;
     }
     if (target.generation == desiredGeneration.load()) {
       servingGeneration.store(target.generation);
-      state.store(HttpServerState::Locked);
+      state.store(HttpServerState::Serving);
     } else if (stopListener(listener)) {
       state.store(HttpServerState::WaitingForStation);
     }

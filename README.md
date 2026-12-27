@@ -33,7 +33,7 @@ Do not share the secrets file or firmware built with real credentials; the compi
 
 ## Administrator Setup and Recovery
 
-Wavora uses one administrator account and generates a unique 256-bit access key instead of accepting a human-chosen password. The device stores only a verifier and cannot show the key again. **The HTTP page stays locked**; setup and recovery are available only over USB.
+Wavora uses one administrator account and generates a unique 256-bit access key instead of accepting a human-chosen password. The device stores only a verifier and cannot show the key again. Setup and recovery are USB-only; the HTTP page remains locked until usable administrator credentials are available.
 
 Connect the board directly by USB, close Arduino Serial Monitor, and run the [local provisioning client](tools/admin_usb.py) from the repository root in a trusted, non-logged interactive terminal. Replace `/dev/cu.usbserial-YOUR_PORT` with the USB port shown in Arduino IDE.
 
@@ -83,7 +83,9 @@ On configured firmware, `net` also reports discovery for `wavora.local`: **inact
 
 On a Mac on the same local network, run `dns-sd -G v4 wavora.local`. Compare the returned address with `net`; press **Ctrl-C** to stop the continuing lookup. A locally registered name is not proof another device can resolve it. Client isolation, blocked multicast, and duplicate hostnames can prevent reliable resolution. Use one Wavora per multicast domain for this milestone; there is no application-level collision detection or renaming.
 
-On 4C.2A firmware with a usable station IPv4, open `http://wavora.local/` on the owner's trusted LAN. The server exposes only a locked setup notice, not a login form or controls; it does not advertise an HTTP service record. `net` also reports HTTP listener status. If mDNS is unavailable, the numeric address is useful for diagnostics, but HTTP requests must still use `wavora.local` as the Host. See the [owner test plan](docs/handoff.md#owner-hardware-test-plan-for-4c2a). Use USB Serial for lighting control.
+On the owner's trusted LAN, open `http://wavora.local/`. If provisioned, sign in as `admin` using the access key saved in Apple Passwords, then use **Sign out** when finished. **This HTTP connection does not encrypt the access key or session.** Never port-forward the service or expose it publicly. The only protected API reads are session status and basic hub health; lighting control still requires USB Serial. `net` reports HTTP listener status. The server does not advertise an HTTP service record; use numeric IPv4 only for diagnostics, since HTTP requires the `wavora.local` host. See the [owner browser test plan](docs/handoff.md#owner-hardware-test-plan-for-4c2c).
+
+The browser can retain the sign-in cookie for up to 30 days. Wavora ends sessions after seven days of inactivity or 30 days from sign-in, whichever comes first. Sessions are held only in RAM, so restarting Wavora still requires signing in again.
 
 ## Run host tests
 
@@ -142,6 +144,6 @@ Parity checks all 34 RF words, the ordered mock GPIO and radio calls, requested 
 
 **4C.2A — production HTTP server foundation is complete for the tested scope.** The [owner closeout](docs/handoff.md#milestone-4c2a-verification-closeout) records the real-radio build, locked page in Safari, HTTP responses during Cozy, and remaining checks. Chrome compatibility is deferred to final acceptance.
 
-**4C.2B — administrator credentials and USB provisioning/recovery:** complete for the [tested scope](docs/handoff.md#4c2b-generated-access-key-closeout). **Next: 4C.2C — sessions and authenticated routes.** The future web interface and API require [server-side authorization](docs/architecture.md#authenticated-local-access). Network lighting operations remain disabled.
+**4C.2C — browser sessions and authorized read-only routes — and 4C.2 are complete for the [owner-verified scope](docs/handoff.md#4c2c-owner-verification-closeout).** Next: **4C.3 — scheduler and REST API integration** (not started). Network lighting operations remain disabled.
 
 No repository license has been selected.
