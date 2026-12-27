@@ -48,7 +48,7 @@ Commands report completion or refusal. Completion is an estimate based on succes
 
 ### Fixed scenes
 
-Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. Scene activation uses the current temperature preference without changing it. Scene keys and activation behavior are unchanged. Default targets live in [`HouseholdConfig.h`](../firmware/wavora/HouseholdConfig.h).
+Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. Scene activation uses the current temperature preference without changing it. Scene keys and activation behavior are unchanged. Default targets live in [`HouseholdConfig.h`](../firmware/wavora/HouseholdConfig.h). The [4C.3D.3A closeout](handoff.md#4c3d3a-hardware-closeout) records the owner's physical check of these six default scenes on production RMT firmware.
 
 The [approved scene table and execution bounds](architecture.md#fixed-lighting-scenes) define what activation authorizes: power changes and visible calibration where needed, then target setting one lamp at a time. Already-matching lamps are reported as skipped. On failure check the reported results: the firmware neither retries nor rolls back, and later lamps in that scene stay unattempted. Completion describes estimated state, not measured output or lamp acknowledgment.
 
