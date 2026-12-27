@@ -26,6 +26,7 @@ class LightingRequest {
   static LightingRequest temperature(TemperaturePreference preference, DeviceSelection selection);
 
   RequestKind kind() const { return kind_; }
+  DeviceId deviceId() const { return device_; }  // Individual, calibration, or target.
   SceneId sceneId() const { return scene_; }
   CalibrationKind calibrationKind() const { return calibration_; }
   bool valid() const;

@@ -7,7 +7,9 @@ constexpr SceneTarget kOff{false, 0};
 static_assert(kDeviceCount == 4 && static_cast<uint8_t>(DeviceId::CornerRight) == 0 &&
               static_cast<uint8_t>(DeviceId::CornerLeft) == 1 && static_cast<uint8_t>(DeviceId::Spiral) == 2 &&
               static_cast<uint8_t>(DeviceId::LedStrip) == 3, "Scene target order must match stable IDs");
-constexpr Scene kScenes[] = {
+}  // namespace
+
+const Scene kScenes[] = {
   {SceneId::Cozy, "cozy", "Cozy", {{true, 75}, {true, 75}, {true, 50}, kOff}},
   {SceneId::Movie, "movie", "Movie", {kOff, kOff, kOff, {true, 50}}},
   {SceneId::Gaming, "gaming", "Gaming", {{true, 75}, {true, 75}, kOff, {true, 75}}},
@@ -15,7 +17,6 @@ constexpr Scene kScenes[] = {
   {SceneId::LateNight, "late-night", "Late Night", {{true, 30}, {true, 30}, kOff, kOff}},
   {SceneId::Ambient, "ambient", "Ambient", {kOff, kOff, {true, 30}, {true, 30}}},
 };
-}  // namespace
 
 const Scene* findScene(SceneId id) {
   for (const auto& scene : kScenes) if (scene.id == id) return &scene;

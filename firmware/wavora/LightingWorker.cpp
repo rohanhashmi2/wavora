@@ -104,6 +104,28 @@ HttpJobState LightingWorker::lookupHttp(HttpJobId id, HttpJobView& view) {
   return state;
 }
 
+LightingReadView LightingWorker::readLighting() {
+  LightingReadView view;
+  if (mutex_ == nullptr) return view;
+  const Lock lock(mutex_);
+  view.snapshot = published_.snapshot;
+  view.boot = scheduler_.bootEpoch();
+  view.active = scheduler_.status().activeId != kNoRequest;
+  return view;
+}
+
+HttpJobsView LightingWorker::readHttpJobs() {
+  HttpJobsView view;
+  if (mutex_ == nullptr) return view;
+  const Lock lock(mutex_);
+  view.boot = scheduler_.bootEpoch();
+  view.workerReady = published_.health == WorkerHealth::Ready;
+  view.idsAvailable = httpReady_ && scheduler_.hasRequestIds();
+  view.pendingAvailable = scheduler_.pendingAvailable();
+  view.count = scheduler_.summarizeHttp(monotonicUs(), view.jobs);
+  return view;
+}
+
 bool LightingWorker::consumeNext(FinishedRequest& result) {
   if (task_ == nullptr) return false;
   bool consumed;

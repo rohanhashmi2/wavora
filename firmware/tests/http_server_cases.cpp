@@ -1,6 +1,7 @@
 #include "http_server_mock.h"
 #include "AdminAccess.h"
 #include "HttpServer.h"
+#include "RestRead.h"
 #include "WifiManager.h"
 
 #include <cassert>
@@ -41,6 +42,15 @@ bool provisioned, credentialBusy, storageFailure, randomFailure, repeatedRandom,
 uint64_t credentialGeneration = 1;
 uint32_t activePeer;
 uint8_t randomSequence;
+bool credentialHeld;
+using namespace wavora;
+constexpr uint64_t kBoot = UINT64_C(0xfedcba9876543210);
+LightingWorker worker;
+LightingReadView lighting;
+RequestScheduler scheduler;
+CommandService service;
+RadioOutcome sendOutcome = RadioOutcome::Sent;
+unsigned workerReads;
 
 struct EndTask {};
 
@@ -62,7 +72,7 @@ void poll(WifiState state, uint8_t address = 0) {
   wifiStatus.ip[3] = address;
   mock::now += 100;
   static const wavora::WifiManager wifi;
-  wavora::pollHttpServer(wifi);
+  wavora::pollHttpServer(wifi, worker);
 }
 
 void finish() {
@@ -77,6 +87,7 @@ void finish() {
 
 void expectReply(httpd_req_t& request, const char* status) {
   const bool session = std::strcmp(request.uri, "/api/v1/session") == 0;
+  request.user_ctx = request.method == HTTP_GET ? route.user_ctx : nullptr;
   const auto result = request.method == HTTP_GET ? route.handler(&request) :
       session && request.method == HTTP_POST ? postRoute.handler(&request) :
       session && request.method == HTTP_DELETE ? deleteRoute.handler(&request) :
@@ -106,7 +117,7 @@ void assertLockedPage() {
     req.host = host;
     expectReply(req, "400 Bad Request");
   }
-  for (const char* path : {"/?setup", "/probe", "/api/v1/state", "/settings"}) {
+  for (const char* path : {"/?setup", "/probe", "/api/v1/settings", "/settings"}) {
     httpd_req_t req;
     req.uri = path;
     expectReply(req, "404 Not Found");
@@ -347,12 +358,198 @@ void assertAuth(const std::string& scenario) {
     assert(false);
   }
 }
+httpd_req_t restGet(const char* path, const std::string& cookie, const char* status, bool failedSend = false) {
+  httpd_req_t req;
+  req.uri = path;
+  req.cookie = cookie.empty() ? nullptr : cookie.c_str();
+  req.failSend = failedSend;
+  expectReply(req, status);
+  assert(req.type == "application/json" && req.setCookie.empty());
+  if (std::strcmp(status, "200 OK") == 0) {
+    assert(req.chunkEnded != failedSend);
+    assert(req.chunkCalls > 0);
+  } else {
+    assert(req.chunkCalls == 0);
+  }
+  return req;
+}
+
+void emit(const char* key, const std::string& json) {
+  std::cout << "JSON " << key << ' ' << json;
+}
+
+void restAuth() {
+  constexpr const char* paths[] = {"/api/v1/devices", "/api/v1/state", "/api/v1/scenes",
+      "/api/v1/jobs", "/api/v1/jobs/fedcba9876543210-00000001", "/api/v1/jobs/malformed"};
+  provisioned = true;
+  const auto cookie = logIn(1);
+  for (const char* path : paths) {
+    assert(restGet(path, "", "401 Unauthorized").body == "{\"error\":{\"code\":\"session_required\"}}\n");
+    httpd_req_t req;
+    req.uri = path;
+    req.host = "other.local";
+    req.cookie = cookie.c_str();
+    expectReply(req, "400 Bad Request");
+    req.host = "wavora.local";
+    req.method = HTTP_POST;
+    expectReply(req, "405 Method Not Allowed");
+    assert(req.allow == "GET");
+  }
+  storageFailure = true;
+  for (const char* path : paths) restGet(path, cookie, "401 Unauthorized");
+  storageFailure = false;
+  const auto fresh = logIn(2);
+  const auto csrf = sessionGet(fresh, "200 OK");
+  logout(fresh, csrf.c_str(), "200 OK");
+  for (const char* path : paths) restGet(path, fresh, "401 Unauthorized");
+  const auto expires = logIn(3);
+  mock::now += 7ULL * 24 * 60 * 60 * 1000;
+  for (const char* path : paths) restGet(path, expires, "401 Unauthorized");
+  assert(workerReads == 0);
+}
+
+void restSchema() {
+  provisioned = true;
+  const auto cookie = logIn(1);
+  lighting.boot = kBoot;
+  const auto devices = restGet("/api/v1/devices", cookie, "200 OK");
+  assert(devices.chunkCalls > 1);
+  emit("devices", devices.body);
+  emit("scenes", restGet("/api/v1/scenes", cookie, "200 OK").body);
+  emit("initial", restGet("/api/v1/state", cookie, "200 OK").body);
+  lighting.active = true;  // A new execution does not publish intermediate estimates.
+  emit("active", restGet("/api/v1/state", cookie, "200 OK").body);
+  lighting.snapshot.lastFinished = 1;
+  lighting.snapshot.preference = TemperaturePreference::Cool;
+  lighting.snapshot.devices[0] = {EstimatedPower::On, EstimatedMode::Normal, 0, 3};
+  lighting.snapshot.devices[1].power = EstimatedPower::Off;
+  lighting.snapshot.devices[3].temperature = 11;  // Out of range is unknown.
+  lighting.active = false;
+  emit("finished", restGet("/api/v1/state", cookie, "200 OK").body);
+  const auto failed = restGet("/api/v1/devices", cookie, "200 OK", true);
+  assert(failed.chunkCalls == 1);  // No later chunk or success terminator after a send failure.
+  assert(restGet("/api/v1/devices", cookie, "200 OK").body == devices.body);
+
+  std::string escaped;
+  web::JsonWriter writer([](void* context, const char* data, size_t size) {
+    if (size) static_cast<std::string*>(context)->append(data, size);
+    return true;
+  }, &escaped);
+  writer.string("quote\" backslash\\ control\x01 tab\t café");
+  writer.finish();
+  emit("escaped", escaped);
+}
+
+void restJobs() {
+  provisioned = true;
+  const auto cookie = logIn(1);
+  scheduler.setBootEpoch(kBoot);
+  const auto on = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  ScheduledRequest work{};
+  auto start = [&](RequestId id) {
+    assert(scheduler.startNext(work) == StartStatus::Started && work.id == id);
+  };
+  auto complete = [&] {
+    assert(scheduler.finish(work.id, executeLightingRequest(service, work.request),
+                            service.temperaturePreference(), mock::now * 1000));
+  };
+  assert(scheduler.submit(on).id == 1);
+  start(1); complete();
+  assert(scheduler.submitHttp(on).id.sequence == 2);
+  start(2); complete();
+  assert(scheduler.submitHttp(LightingRequest::all(Action::Off)).id.sequence == 3);
+  start(3);
+  sendOutcome = RadioOutcome::Uncertain;
+  complete();
+  sendOutcome = RadioOutcome::Sent;
+  assert(scheduler.submitHttp(on).id.sequence == 4);
+  start(4);
+  assert(scheduler.submit(on).id == 5);
+  assert(scheduler.submitHttp(on).id.sequence == 6);
+
+  emit("list", restGet("/api/v1/jobs", cookie, "200 OK").body);
+  emit("executing", restGet("/api/v1/jobs/fedcba9876543210-00000004", cookie, "200 OK").body);
+  emit("pending", restGet("/api/v1/jobs/fedcba9876543210-00000006", cookie, "200 OK").body);
+  const char* donePath = "/api/v1/jobs/fedcba9876543210-00000002";
+  auto done = restGet(donePath, cookie, "200 OK").body;
+  assert(restGet(donePath, cookie, "200 OK").body == done);
+  emit("done", done);
+  emit("failed", restGet("/api/v1/jobs/fedcba9876543210-00000003", cookie, "200 OK").body);
+  for (const char* id : {"fedcba9876543210-00000001", "fedcba9876543210-00000005",
+                         "1111111111111111-00000002", "ffffffffffffffff-ffffffff"}) {
+    const std::string path = std::string("/api/v1/jobs/") + id;
+    assert(restGet(path.c_str(), cookie, "404 Not Found").body == "{\"error\":{\"code\":\"job_unavailable\"}}\n");
+  }
+  for (const char* id : {"", "1", "FEDCBA9876543210-00000002", "fedcba9876543210-0000000g",
+                         "fedcba9876543210-00000000", "0000000000000000-00000001", "fedcba9876543210/00000002",
+                         "fedcba9876543210-00000002?x=1", "fedcba9876543210-00000002/extra",
+                         "fedcba9876543210-0000000%32", "1fedcba9876543210-00000002", "fedcba9876543210-100000002"}) {
+    const std::string path = std::string("/api/v1/jobs/") + id;
+    assert(restGet(path.c_str(), cookie, "400 Bad Request").body == "{\"error\":{\"code\":\"invalid_job_id\"}}\n");
+  }
+  mock::now += RequestScheduler::kHttpRetentionUs / 1000 - 1;
+  assert(restGet(donePath, cookie, "200 OK").body == done);
+  ++mock::now;
+  assert(restGet(donePath, cookie, "410 Gone").body == "{\"error\":{\"code\":\"job_expired\"}}\n");
+  emit("empty", restGet("/api/v1/jobs", cookie, "200 OK").body);
+  FinishedRequest serial{};
+  assert(scheduler.consumeOldest(serial) && serial.id == 1);  // No REST read consumed this result.
+  complete(); start(5); complete(); start(6); complete();
+  assert(scheduler.submitHttp(LightingRequest::target(DeviceId::Spiral, LightingDimension::Brightness, 50)).id.sequence == 7);
+  start(7); complete();
+  emit("preflight", restGet("/api/v1/jobs/fedcba9876543210-00000007", cookie, "200 OK").body);
+  for (RequestId id : {8u, 9u}) {
+    assert(scheduler.submitHttp(on).id.sequence == id);
+    start(id); complete();
+  }
+  assert(restGet("/api/v1/jobs/fedcba9876543210-00000004", cookie, "410 Gone").body ==
+         "{\"error\":{\"code\":\"job_expired\"}}\n");
+  assert(scheduler.submitHttp(LightingRequest::selectedTargets(
+      DeviceSelection::all(), LightingDimension::Brightness, 50)).id.sequence == 10);
+  start(10); complete();
+  emit("batch", restGet("/api/v1/jobs/fedcba9876543210-0000000a", cookie, "200 OK").body);
+  const auto movie = LightingRequest::scene(SceneId::Movie);
+  assert(scheduler.submitHttp(movie).id.sequence == 11);
+  start(11); complete();
+  assert(scheduler.submitHttp(movie).id.sequence == 12);
+  start(12); complete();
+  emit("scene", restGet("/api/v1/jobs/fedcba9876543210-0000000c", cookie, "200 OK").body);
+}
+
 }  // namespace
 
 wavora::WifiStatus wavora::WifiManager::status() const { return wifiStatus; }
 
-wavora::AdminAccess::AdminAccess() : locked_(!credentialBusy) {}
-wavora::AdminAccess::~AdminAccess() = default;
+wavora::LightingReadView wavora::LightingWorker::readLighting() {
+  assert(!credentialHeld);
+  ++workerReads;
+  return lighting;
+}
+wavora::HttpJobsView wavora::LightingWorker::readHttpJobs() {
+  assert(!credentialHeld);
+  ++workerReads;
+  HttpJobsView result;
+  result.boot = scheduler.bootEpoch();
+  result.workerReady = true;
+  result.idsAvailable = result.boot != 0 && scheduler.hasRequestIds();
+  result.pendingAvailable = scheduler.pendingAvailable();
+  result.count = scheduler.summarizeHttp(mock::now * 1000, result.jobs);
+  return result;
+}
+wavora::HttpJobState wavora::LightingWorker::lookupHttp(HttpJobId id, HttpJobView& view) {
+  assert(!credentialHeld);
+  ++workerReads;
+  return scheduler.lookupHttp(id, mock::now * 1000, view.result);
+}
+wavora::RadioResult wavora::rf::transmit(const Device&, uint32_t) {
+  return {sendOutcome, -82, -79, true};  // Diagnostic codes must never reach REST.
+}
+
+wavora::AdminAccess::AdminAccess() : locked_(!credentialBusy) {
+  assert(!credentialHeld);
+  credentialHeld = locked_;
+}
+wavora::AdminAccess::~AdminAccess() { if (locked_) credentialHeld = false; }
 bool wavora::AdminAccess::available() const {
   if (storageFailure) ++credentialGeneration;
   return locked_ && provisioned && !storageFailure;
@@ -482,12 +679,22 @@ esp_err_t httpd_req_get_hdr_value_str_ptr(httpd_req_t* req, const char* name, co
 esp_err_t httpd_resp_set_status(httpd_req_t* req, const char* value) { req->status = value; return ESP_OK; }
 esp_err_t httpd_resp_set_type(httpd_req_t* req, const char* value) { req->type = value; return ESP_OK; }
 esp_err_t httpd_resp_sendstr(httpd_req_t* req, const char* value) {
+  assert(!credentialHeld);
   if (rotateOnSend) {
     ++credentialGeneration;
     rotateOnSend = false;
   }
   req->body = value;
   return req->failSend ? ESP_FAIL : ESP_OK;
+}
+esp_err_t httpd_resp_send_chunk(httpd_req_t* req, const char* value, size_t size) {
+  assert(!credentialHeld && !req->chunkEnded && size <= web::JsonWriter::kChunkBytes);
+  ++req->chunkCalls;
+  if (req->failSend) return ESP_FAIL;
+  if (size) req->body.append(value, size);
+  else req->chunkEnded = true;
+  assert(req->body.size() < 4096);
+  return ESP_OK;
 }
 esp_err_t httpd_resp_set_hdr(httpd_req_t* req, const char* name, const char* value) {
   const std::string header(name);
@@ -610,6 +817,13 @@ int main(int argc, char** argv) {
     assert(starts == 1 && stops == 1 && occupied);
     httpd_req_t stale;
     expectReply(stale, "");
+  } else if (scenario.find("rest-") == 0) {
+    poll(WifiState::Connected, 4);
+    settled(kServing);
+    if (scenario == "rest-auth") restAuth();
+    else if (scenario == "rest-schema") restSchema();
+    else if (scenario == "rest-jobs") restJobs();
+    else assert(false);
   } else if (scenario == "auth" || scenario == "expiry" || scenario == "capacity" || scenario == "limits" ||
              scenario == "malformed" || scenario == "credential-races" || scenario == "client-disconnect") {
     poll(WifiState::Connected, 4);

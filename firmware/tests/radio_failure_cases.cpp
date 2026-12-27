@@ -1536,6 +1536,14 @@ void httpWorkerConcurrency() {
   b.join();
   assert(ids[0].sequence != ids[1].sequence);
   assert(worker.status().queue.pendingCount == 4);
+  const auto pending = worker.readHttpJobs();
+  assert(pending.boot == first.job.id.boot && pending.workerReady && pending.idsAvailable);
+  assert(pending.pendingAvailable == 0 && pending.count == 3);
+  assert(pending.jobs[0].state == HttpJobState::Executing && pending.jobs[0].sequence == first.job.id.sequence);
+  assert(pending.jobs[1].state == HttpJobState::Pending && pending.jobs[2].state == HttpJobState::Pending);
+  assert(pending.jobs[1].sequence < pending.jobs[2].sequence);
+  const auto before = worker.readLighting();
+  assert(before.boot == first.job.id.boot && before.active && before.snapshot.lastFinished == kNoRequest);
   assert(worker.submitHttp(off).job.status == AdmissionStatus::QueueFull);
   FinishedRequest serial{};
   assert(!worker.consumeNext(serial));
@@ -1550,11 +1558,22 @@ void httpWorkerConcurrency() {
         assert(state == HttpJobState::Completed && view.result.id == first.job.id.sequence);
         assert(view.snapshot.lastFinished >= view.result.id);
       }
+      const auto lighting = worker.readLighting();
+      const auto finished = lighting.snapshot.lastFinished;
+      const auto expected = finished == kNoRequest ? EstimatedPower::Unknown :
+          (finished == ids[0].sequence || finished == ids[1].sequence) ? EstimatedPower::Off : EstimatedPower::On;
+      assert(lighting.snapshot.devices[static_cast<size_t>(right)].power == expected);
+      assert(lighting.snapshot.devices[static_cast<size_t>(DeviceId::LedStrip)].power == EstimatedPower::Unknown);
     }
   });
   mock_rtos::task().pump();
   reader.join();
   assert(words.size() == 5 && worker.status().snapshot.lastFinished == 5);
+  const auto after = worker.readLighting();
+  const auto jobs = worker.readHttpJobs();
+  assert(!after.active && after.snapshot.lastFinished == 5);
+  assert(jobs.count == 3 && jobs.pendingAvailable == RequestScheduler::kPendingCapacity);
+  for (size_t i = 0; i < jobs.count; ++i) assert(jobs.jobs[i].state == HttpJobState::Completed);
   for (const auto id : ids) {
     HttpJobView view;
     assert(worker.lookupHttp(id, view) == HttpJobState::Completed && view.result.id == id.sequence);

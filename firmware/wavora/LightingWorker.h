@@ -40,6 +40,21 @@ struct HttpJobView {
   LightingSnapshot snapshot;  // Latest published snapshot, not per-job history.
 };
 
+struct LightingReadView {
+  LightingSnapshot snapshot;
+  uint64_t boot = 0;
+  bool active = false;
+};
+
+struct HttpJobsView {
+  uint64_t boot = 0;
+  bool workerReady = false;
+  bool idsAvailable = false;
+  size_t pendingAvailable = RequestScheduler::kPendingCapacity;
+  size_t count = 0;
+  HttpJobSummary jobs[RequestScheduler::kHttpSummaryCapacity]{};
+};
+
 // Start once before admitting work. The worker exclusively owns the engine;
 // concurrent callers access queue metadata and snapshots through the mutex.
 class LightingWorker {
@@ -48,6 +63,8 @@ class LightingWorker {
   WorkerAdmission submit(const LightingRequest& request);
   WorkerHttpAdmission submitHttp(const LightingRequest& request);
   HttpJobState lookupHttp(HttpJobId id, HttpJobView& view);
+  LightingReadView readLighting();
+  HttpJobsView readHttpJobs();
   bool consumeNext(FinishedRequest& result);
   WorkerStatus status();
 

@@ -12,6 +12,7 @@ extern std::string interfaceName;
 }
 
 inline uint32_t millis() { return static_cast<uint32_t>(mock::now); }
+inline void delay(unsigned long) {}
 inline int64_t esp_timer_get_time() { return static_cast<int64_t>(mock::now) * 1000; }
 inline int xPortGetCoreID() { return 1; }
 struct MockWifi {
@@ -38,6 +39,7 @@ using httpd_handle_t = void*;
 struct httpd_req_t {
   int method = HTTP_GET;
   const char* uri = "/";
+  void* user_ctx = nullptr;
   size_t content_len = 0;
   const char* host = "wavora.local";
   const char* transfer = nullptr;
@@ -51,6 +53,8 @@ struct httpd_req_t {
   uint32_t peer = 1;
   bool failSend = false;
   bool recvTimeout = false;
+  bool chunkEnded = false;
+  size_t chunkCalls = 0;
   std::string input, setCookie, retry;
   std::string status, type, body, allow, connection, cache, policy;
 };
@@ -58,6 +62,7 @@ struct httpd_uri_t {
   const char* uri;
   httpd_method_t method;
   esp_err_t (*handler)(httpd_req_t*);
+  void* user_ctx;
 };
 struct httpd_config_t {
   struct ifreq* if_name;
@@ -81,3 +86,4 @@ esp_err_t httpd_resp_set_status(httpd_req_t*, const char*);
 esp_err_t httpd_resp_set_type(httpd_req_t*, const char*);
 esp_err_t httpd_resp_set_hdr(httpd_req_t*, const char*, const char*);
 esp_err_t httpd_resp_sendstr(httpd_req_t*, const char*);
+esp_err_t httpd_resp_send_chunk(httpd_req_t*, const char*, size_t);

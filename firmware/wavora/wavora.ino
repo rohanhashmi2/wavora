@@ -482,7 +482,7 @@ static void handleSerialLine(const SerialLine& line) {
 
 void loop() {
   wifi.poll();
-  pollHttpServer(wifi);
+  pollHttpServer(wifi, worker);
   serviceWorkerOutput();
   pollAdminSerial();
   for (size_t readCount = 0; readCount < kSerialBytesPerLoop; ++readCount) {

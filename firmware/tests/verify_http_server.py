@@ -2,6 +2,7 @@
 """Exercise the actual HTTP adapter against a deterministic SDK/task boundary."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ def main():
             "lifecycle", "startup-race", "teardown-race", "task-failure", "start-failure", "route-failure",
             "error-route-failure", "stop-failure", "registration-cleanup-failure",
             "auth", "expiry", "capacity", "limits", "malformed", "credential-races", "client-disconnect",
+            "rest-auth", "rest-schema", "rest-jobs",
         )),
         ("absent", None, ("disabled",)),
         ("ssid-only", '#define SECRET_SSID "mock"\n', ("disabled",)),
@@ -32,11 +34,22 @@ def main():
         # Stage an explicit allowlist so the owner’s local credential header is
         # never consulted through the compiler's quoted-include search.
         for name in ("HttpServer.cpp", "HttpServer.h", "WifiManager.h", "DiscoveryManager.h",
-                     "BrowserAuth.cpp", "BrowserAuth.h", "BrowserPages.h", "AdminAccess.h", "AdminCredentials.h"):
+                     "BrowserAuth.cpp", "BrowserAuth.h", "BrowserPages.h", "AdminAccess.h", "AdminCredentials.h",
+                     "LightingWorker.h", "DeviceSelection.h", "RfTransmitter.h", "RfProtocol.h"):
             shutil.copyfile(firmware / name, root / name)
+        modules = ("Actions", "CommandResolver", "CommandService", "Devices", "LightingPlanner",
+                   "LightingRequests", "LightingState", "RequestScheduler", "RestRead", "Scenes")
+        for module in modules:
+            for suffix in (".h", ".cpp"):
+                name = module + suffix
+                shutil.copyfile(firmware / name, root / name)
+        shutil.copyfile(firmware / "LightingExecution.cpp", root / "LightingExecution.cpp")
         (root / "freertos").mkdir()
         for name in ("Arduino.h", "WiFi.h", "esp_http_server.h", "esp_timer.h", "freertos/queue.h"):
             (root / name).write_text('#include "http_server_mock.h"\n')
+        (root / "freertos/FreeRTOS.h").write_text("#pragma once\n")
+        (root / "freertos/semphr.h").write_text("using StaticSemaphore_t = int;\nusing SemaphoreHandle_t = void*;\n")
+        (root / "freertos/task.h").write_text("using TaskHandle_t = void*;\n")
         flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if args.ubsan else []
         for name, credentials, scenarios in variants:
             secrets = root / "arduino_secrets.h"
@@ -49,11 +62,94 @@ def main():
                 os.environ.get("CXX", "c++"), "-std=c++14", "-Wall", "-Wextra", "-Werror",
                 "-pedantic", "-pthread", "-DARDUINO_ARCH_ESP32", "-Dgetpeername=mock_getpeername", *flags,
                 "-I", root, "-I", tests, root / "HttpServer.cpp", root / "BrowserAuth.cpp",
+                *(root / f"{module}.cpp" for module in modules), root / "LightingExecution.cpp",
                 tests / "http_server_cases.cpp", "-o", executable,
             ], check=True, timeout=30)
             for scenario in scenarios:
                 print(f"{name}: {scenario}", flush=True)
-                subprocess.run([executable, scenario], check=True, timeout=5)
+                if scenario.startswith("rest-") and scenario != "rest-auth":
+                    output = subprocess.check_output([executable, scenario], text=True, timeout=5)
+                    documents = {}
+                    for line in output.splitlines():
+                        if line.startswith("JSON "):
+                            _, key, body = line.split(" ", 2)
+                            documents[key] = json.loads(body)
+                        else:
+                            print(line)
+                    check_rest(scenario, documents)
+                else:
+                    subprocess.run([executable, scenario], check=True, timeout=5)
+
+
+def check_rest(scenario, docs):
+    ids = ["corner-right", "corner-left", "spiral", "led-strip"]
+    if scenario == "rest-schema":
+        devices = docs["devices"]["devices"]
+        assert [d["id"] for d in devices] == ids
+        assert [d["name"] for d in devices] == ["Corner Right", "Corner Left", "Spiral Lamp", "LED Strip"]
+        for index, device in enumerate(devices):
+            highest = 10 if index == 3 else 6
+            assert device["nativeRanges"] == {
+                dim: {"min": 0, "max": highest} for dim in ("brightness", "temperature")
+            }
+            assert device["capabilities"] == {
+                "power": True, "relativeBrightness": True, "relativeTemperature": True, "nightMode": True,
+                "temperatureCycle": "software_presets" if index == 3 else "native",
+                "temperaturePresetsKelvin": [2700, 4000, 6500] if index == 3 else [],
+            }
+        scenes = docs["scenes"]["scenes"]
+        assert [s["id"] for s in scenes] == ["cozy", "movie", "gaming", "hangout", "late-night", "ambient"]
+        assert all([target["deviceId"] for target in scene["targets"]] == ids for scene in scenes)
+        assert [[t["brightnessPercent"] for t in s["targets"]] for s in scenes] == [
+            [75, 75, 50, None], [None, None, None, 50], [75, 75, None, 75],
+            [100, 100, 50, 50], [30, 30, None, None], [None, None, 30, 30],
+        ]
+        assert all(t["power"] == ("off" if t["brightnessPercent"] is None else "on")
+                   for scene in scenes for t in scene["targets"])
+        initial, active, finished = (docs[name] for name in ("initial", "active", "finished"))
+        assert initial["bootId"] == finished["bootId"] == "fedcba9876543210"
+        assert initial["lastFinished"] is None and not initial["active"]
+        for device in initial["devices"]:
+            assert device["power"] == device["mode"] == {"quality": "unknown", "value": None}
+            assert device["brightness"] == device["temperature"] == {
+                "quality": "unknown", "native": None, "percent": None,
+            }
+        assert active == dict(initial, active=True)
+        assert not finished["active"] and finished["lastFinished"] == "00000001"
+        assert finished["temperaturePreference"] == "cool"
+        right, left, spiral, strip = finished["devices"]
+        assert right["power"] == {"quality": "estimated", "value": "on"}
+        assert right["mode"] == {"quality": "estimated", "value": "normal"}
+        assert right["brightness"] == {"quality": "estimated", "native": 0, "percent": 0}
+        assert right["temperature"] == {"quality": "estimated", "native": 3, "percent": 50}
+        assert left["power"] == {"quality": "estimated", "value": "off"}
+        assert spiral == initial["devices"][2] and strip["temperature"] == initial["devices"][3]["temperature"]
+        assert docs["escaped"] == 'quote" backslash\\ control\x01 tab\t café'
+    else:
+        jobs = docs["list"]["jobs"]
+        assert [j["status"] for j in jobs] == ["executing", "pending", "completed", "failed"]
+        assert [j["id"][-8:] for j in jobs] == ["00000004", "00000006", "00000002", "00000003"]
+        assert all(j["id"].startswith("fedcba9876543210-") and set(j) == {"id", "status"} for j in jobs)
+        assert docs["list"]["queue"] == {"pendingCapacity": 4, "pendingAvailable": 2, "workerReady": True,
+                                         "idsAvailable": True, "networkAdmission": False}
+        assert docs["pending"] == jobs[1] and docs["executing"] == jobs[0]
+        assert docs["done"]["result"] == {"kind": "individual", "status": "sent",
+                                          "devices": [{"deviceId": ids[0], "status": "sent"}]}
+        failed = docs["failed"]["result"]
+        assert failed["kind"] == "all" and failed["status"] == "interrupted"
+        assert failed["devices"][0] == {"deviceId": ids[0], "status": "radio_error", "radioOutcome": "uncertain"}
+        assert all(item["status"] == "not_attempted" for item in failed["devices"][1:])
+        assert docs["preflight"]["result"]["devices"][0]["execution"] == {
+            "status": "rejected", "sentCount": 0, "reason": "device_not_estimated_on",
+        }
+        assert docs["empty"]["jobs"] == [jobs[0], jobs[1]]
+        batch = docs["batch"]["result"]
+        assert batch["status"] == "preflight_rejected"
+        assert [d["status"] for d in batch["devices"]] == ["rejected"] + ["skipped_unknown_power"] * 3
+        scene = docs["scene"]["result"]
+        assert scene["status"] == "completed" and all(d["status"] == "skipped" for d in scene["devices"])
+        assert all("word" not in repr(doc) and "cleanupCode" not in repr(doc) and "-82" not in repr(doc)
+                   for doc in docs.values())
 
 
 if __name__ == "__main__":

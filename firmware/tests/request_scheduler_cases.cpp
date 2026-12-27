@@ -396,6 +396,39 @@ void httpIdentityBoundaries() {
   assert(rebooted.lookupHttp(last.id, 0, result) == HttpJobState::Unknown);
 }
 
+void httpSummaryCapacity() {
+  CommandService service;
+  RequestScheduler scheduler;
+  scheduler.setBootEpoch(71);
+  const auto request = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  ScheduledRequest work{};
+  for (size_t i = 0; i < RequestScheduler::kHttpHistoryCapacity; ++i) {
+    const auto admission = scheduler.submitHttp(request);
+    assert(admission.status == AdmissionStatus::Accepted && admission.id.sequence == i + 1);
+    assert(scheduler.startNext(work) == StartStatus::Started);
+    assert(scheduler.finish(work.id, executeLightingRequest(service, work.request), TemperaturePreference::Warm, 1));
+  }
+  const auto active = scheduler.submitHttp(request).id;
+  assert(scheduler.startNext(work) == StartStatus::Started && work.id == active.sequence);
+  for (size_t i = 0; i < RequestScheduler::kPendingCapacity; ++i) {
+    assert(scheduler.submitHttp(request).status == AdmissionStatus::Accepted);
+  }
+  HttpJobSummary items[RequestScheduler::kHttpSummaryCapacity]{};
+  const auto count = scheduler.summarizeHttp(RequestScheduler::kHttpRetentionUs, items);
+  assert(count == RequestScheduler::kHttpSummaryCapacity && scheduler.pendingAvailable() == 0);
+  assert(items[0].sequence == active.sequence && items[0].state == HttpJobState::Executing);
+  for (size_t i = 1; i <= RequestScheduler::kPendingCapacity; ++i) {
+    assert(items[i].state == HttpJobState::Pending && items[i].sequence == active.sequence + i);
+  }
+  for (size_t i = 0; i < RequestScheduler::kHttpHistoryCapacity; ++i) {
+    const auto item = items[1 + RequestScheduler::kPendingCapacity + i];
+    assert(item.state == HttpJobState::Completed && item.sequence == i + 1);
+  }
+  assert(scheduler.summarizeHttp(RequestScheduler::kHttpRetentionUs + 1, items) == 1 + RequestScheduler::kPendingCapacity);
+  FinishedRequest result{};
+  assert(scheduler.lookupHttp({71, 1}, RequestScheduler::kHttpRetentionUs + 1, result) == HttpJobState::Expired);
+}
+
 }  // namespace
 
 void delay(unsigned long ms) { delays.push_back(ms); }
@@ -416,10 +449,10 @@ RadioResult transmit(const Device& device, uint32_t word) {
 int main() {
   for (auto test : {invalidRequests, fifoAndBackpressure, executionUsesCurrentState, allActions,
                     queuedSceneAndPreference, partialResults, partialSceneAndBatch,
-                    mixedTransport, httpRetention, httpIdentityBoundaries}) {
+                    mixedTransport, httpRetention, httpIdentityBoundaries, httpSummaryCapacity}) {
     resetRadio();
     test();
   }
-  std::printf("Request scheduler checks passed: 10 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
+  std::printf("Request scheduler checks passed: 11 scenarios; scheduler %zu bytes, request %zu, outcome %zu (host ABI)\n",
               sizeof(RequestScheduler), sizeof(LightingRequest), sizeof(LightingOutcome));
 }

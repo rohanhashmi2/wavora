@@ -21,6 +21,8 @@ struct Scene {
   SceneTarget targets[kDeviceCount];  // Indexed by stable DeviceId, not dispatch order.
 };
 
+constexpr size_t kSceneCount = 6;
+extern const Scene kScenes[kSceneCount];
 const Scene* findScene(SceneId id);
 const Scene* findSceneByKey(const uint8_t* key, size_t length);
 

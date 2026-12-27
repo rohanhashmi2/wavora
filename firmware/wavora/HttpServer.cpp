@@ -21,6 +21,7 @@
 
 #include "BrowserAuth.h"
 #include "BrowserPages.h"
+#include "RestRead.h"
 #include "WifiManager.h"
 
 namespace wavora {
@@ -85,8 +86,8 @@ constexpr char kJson[] = "application/json";
 constexpr char kHtml[] = "text/html; charset=utf-8";
 constexpr char kClearCookie[] = "wavora_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
 
-bool send(httpd_req_t* request, const char* status, const char* type, const char* body,
-          const char* cookie = nullptr) {
+bool responseHeaders(httpd_req_t* request, const char* status, const char* type,
+                     bool interactive = false, const char* cookie = nullptr) {
   httpd_resp_set_status(request, status);
   httpd_resp_set_type(request, type);
   return httpd_resp_set_hdr(request, "Connection", "close") == ESP_OK &&
@@ -94,11 +95,16 @@ bool send(httpd_req_t* request, const char* status, const char* type, const char
          httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff") == ESP_OK &&
          httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer") == ESP_OK &&
          httpd_resp_set_hdr(request, "Content-Security-Policy",
-             std::strcmp(type, kHtml) == 0 && body != web::kLockedPage
+             interactive
              ? "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; "
                "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
              : "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'") == ESP_OK &&
-         (!cookie || httpd_resp_set_hdr(request, "Set-Cookie", cookie) == ESP_OK) &&
+         (!cookie || httpd_resp_set_hdr(request, "Set-Cookie", cookie) == ESP_OK);
+}
+
+bool send(httpd_req_t* request, const char* status, const char* type, const char* body,
+          const char* cookie = nullptr) {
+  return responseHeaders(request, status, type, std::strcmp(type, kHtml) == 0 && body != web::kLockedPage, cookie) &&
          httpd_resp_sendstr(request, request->method == HTTP_HEAD ? "" : body) == ESP_OK;
 }
 
@@ -227,7 +233,71 @@ esp_err_t login(httpd_req_t* request, uint32_t generation) {
   return ESP_FAIL;
 }
 
-enum class Route { Root, Script, Session, Health, Unknown };
+enum class Route { Root, Script, Session, Health, Devices, State, Scenes, Jobs, Job, Unknown };
+constexpr char kJobsPath[] = "/api/v1/jobs";
+constexpr size_t kJobsPathLength = sizeof(kJobsPath) - 1;
+
+Route classify(const char* uri) {
+  if (std::strcmp(uri, "/") == 0) return Route::Root;
+  if (std::strcmp(uri, "/auth.js") == 0) return Route::Script;
+  if (std::strcmp(uri, "/api/v1/session") == 0) return Route::Session;
+  if (std::strcmp(uri, "/api/v1/health") == 0) return Route::Health;
+  if (std::strcmp(uri, "/api/v1/devices") == 0) return Route::Devices;
+  if (std::strcmp(uri, "/api/v1/state") == 0) return Route::State;
+  if (std::strcmp(uri, "/api/v1/scenes") == 0) return Route::Scenes;
+  if (std::strncmp(uri, kJobsPath, kJobsPathLength) == 0) {
+    if (uri[kJobsPathLength] == '\0') return Route::Jobs;
+    if (uri[kJobsPathLength] == '/') return Route::Job;
+  }
+  return Route::Unknown;
+}
+
+struct RestStream {
+  httpd_req_t* request;
+  uint32_t generation;
+  bool started;
+};
+
+bool sendRestChunk(void* context, const char* data, size_t size) {
+  auto& stream = *static_cast<RestStream*>(context);
+  if (!live(stream.generation)) return false;
+  if (!stream.started) {
+    if (!responseHeaders(stream.request, "200 OK", kJson)) return false;
+    stream.started = true;
+  }
+  return httpd_resp_send_chunk(stream.request, data, size) == ESP_OK;
+}
+
+// Called only after the credential lease ends. The worker methods copy under
+// their own short lock and return before the writer can perform any socket I/O.
+esp_err_t readRest(httpd_req_t* request, Route route, uint32_t generation) {
+  auto* worker = static_cast<LightingWorker*>(request->user_ctx);
+  if (!worker) return error(request, "503 Service Unavailable", "worker_unavailable");
+  RestStream stream{request, generation, false};
+  web::JsonWriter json(sendRestChunk, &stream);
+  switch (route) {
+    case Route::Devices: web::writeDevices(json); break;
+    case Route::Scenes: web::writeScenes(json); break;
+    case Route::State: web::writeLighting(json, worker->readLighting()); break;
+    case Route::Jobs: web::writeJobs(json, worker->readHttpJobs()); break;
+    case Route::Job: {
+      HttpJobId id{};
+      if (!web::parseJobId(request->uri + kJobsPathLength + 1, id)) {
+        return error(request, "400 Bad Request", "invalid_job_id");
+      }
+      HttpJobView view;
+      const auto status = worker->lookupHttp(id, view);
+      if (!live(generation)) return ESP_FAIL;
+      if (status == HttpJobState::Unknown) return error(request, "404 Not Found", "job_unavailable");
+      if (status == HttpJobState::Expired) return error(request, "410 Gone", "job_expired");
+      web::writeJob(json, id, status, view.result);
+      break;
+    }
+    default: return ESP_FAIL;
+  }
+  json.finish();
+  return ESP_FAIL;  // Close on both completed and interrupted responses.
+}
 
 esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
   web::Token token{}, csrf{};
@@ -270,6 +340,7 @@ esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
   if (route == Route::Health) {
     return reply(request, "200 OK", kJson, "{\"status\":\"ok\",\"lightingControl\":\"serial-only\"}\n");
   }
+  if (route != Route::Session) return readRest(request, route, generation);
   char encoded[web::kTokenHex + 1], body[128];
   const Wipe encodedWipe{encoded, sizeof(encoded)}, bodyWipe{body, sizeof(body)};
   web::encodeToken(csrf, encoded);
@@ -281,10 +352,7 @@ esp_err_t handleRequest(httpd_req_t* request) {
   const auto generation = servingGeneration.load();
   if (!live(generation)) return ESP_FAIL;
   if (!allowedHost(request)) return error(request, "400 Bad Request", "invalid_host");
-  const auto route = std::strcmp(request->uri, "/") == 0 ? Route::Root :
-                     std::strcmp(request->uri, "/auth.js") == 0 ? Route::Script :
-                     std::strcmp(request->uri, "/api/v1/session") == 0 ? Route::Session :
-                     std::strcmp(request->uri, "/api/v1/health") == 0 ? Route::Health : Route::Unknown;
+  const auto route = classify(request->uri);
   const bool loginRequest = route == Route::Session && request->method == HTTP_POST;
   const bool logout = route == Route::Session && request->method == HTTP_DELETE;
   if (header(request, "Transfer-Encoding").result != ESP_ERR_NOT_FOUND ||
@@ -317,7 +385,7 @@ esp_err_t startListener(httpd_handle_t* listener, struct ifreq& binding) {
   config.server_port = 80;
   config.max_open_sockets = 2;
   config.backlog_conn = 2;
-  config.max_uri_handlers = 3;
+  config.max_uri_handlers = 3;  // One grouped GET dispatch and two explicit session methods.
   config.max_uri_len = 128;
   config.max_req_hdr_len = 1024;
   config.max_resp_headers = 8;
@@ -338,7 +406,7 @@ bool stopListener(httpd_handle_t& listener) {
   return true;
 }
 
-void supervise(void*) {
+void supervise(void* worker) {
   httpd_handle_t listener = nullptr;
   StationTarget target{};
   for (;;) {
@@ -360,6 +428,7 @@ void supervise(void*) {
     route.uri = "/*";
     route.method = HTTP_GET;
     route.handler = handleRequest;
+    route.user_ctx = worker;
     httpd_uri_t post = route;
     post.uri = "/api/v1/session";
     post.method = HTTP_POST;
@@ -383,7 +452,7 @@ void supervise(void*) {
 
 }  // namespace
 
-void pollHttpServer(const WifiManager& wifi) {
+void pollHttpServer(const WifiManager& wifi, LightingWorker& worker) {
   if (!kNetworkConfigured) return;
   static uint32_t lastPoll = 0;
   static uint32_t publishedAddress = 0;
@@ -413,7 +482,7 @@ void pollHttpServer(const WifiManager& wifi) {
   if (!mailbox) {
     mailbox = xQueueCreateStatic(1, sizeof(StationTarget), mailboxStorage, &mailboxQueue);
     if (!mailbox ||
-        xTaskCreatePinnedToCore(supervise, "wavora-http", kSupervisorStackBytes, nullptr, 1, nullptr,
+        xTaskCreatePinnedToCore(supervise, "wavora-http", kSupervisorStackBytes, &worker, 1, nullptr,
                                 xPortGetCoreID()) != pdPASS) {
       state.store(HttpServerState::TaskFailed);
       return;
@@ -431,7 +500,7 @@ HttpServerState httpServerState() { return state.load(); }
 }  // namespace wavora
 #else
 namespace wavora {
-void pollHttpServer(const WifiManager&) {}
+void pollHttpServer(const WifiManager&, LightingWorker&) {}
 HttpServerState httpServerState() { return HttpServerState::WaitingForStation; }
 }  // namespace wavora
 #endif

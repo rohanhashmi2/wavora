@@ -46,6 +46,11 @@ struct HttpAdmission {
 
 enum class HttpJobState : uint8_t { Unknown, Expired, Pending, Executing, Completed, Failed };
 
+struct HttpJobSummary {
+  RequestId sequence;
+  HttpJobState state;
+};
+
 // Externally serialized metadata only. Claim under lock, execute outside it,
 // and publish the outcome and lighting snapshot together under lock.
 class RequestScheduler {
@@ -54,6 +59,7 @@ class RequestScheduler {
   static constexpr size_t kResultCapacity = 4;
   static constexpr size_t kHttpHistoryCapacity = 4;
   static constexpr size_t kHttpRemovalCapacity = 8;
+  static constexpr size_t kHttpSummaryCapacity = kPendingCapacity + 1 + kHttpHistoryCapacity;
   static constexpr uint64_t kHttpRetentionUs = 120ULL * 1000 * 1000;
 
   // firstId is injectable for boundary tests; production starts at one.
@@ -74,6 +80,10 @@ class RequestScheduler {
   // Only terminal states modify output. Expiry is lazy; an expired result can
   // never be returned, even if it is still resident before this lookup.
   HttpJobState lookupHttp(HttpJobId id, uint64_t nowUs, FinishedRequest& output);
+  uint64_t bootEpoch() const { return boot_; }
+  bool hasRequestIds() const { return nextId_ != kNoRequest; }
+  size_t pendingAvailable() const { return kPendingCapacity - pendingCount_; }
+  size_t summarizeHttp(uint64_t nowUs, HttpJobSummary (&output)[kHttpSummaryCapacity]);
   // Copies and removes a Serial terminal result by ID. An absent, pending, or active
   // ID returns false and leaves output unchanged. A consumed ID becomes Unknown.
   bool consume(RequestId id, FinishedRequest& output);

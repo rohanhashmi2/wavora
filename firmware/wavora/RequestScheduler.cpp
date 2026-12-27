@@ -103,6 +103,23 @@ HttpJobState RequestScheduler::lookupHttp(HttpJobId id, uint64_t nowUs, Finished
   return HttpJobState::Unknown;
 }
 
+size_t RequestScheduler::summarizeHttp(uint64_t nowUs, HttpJobSummary (&output)[kHttpSummaryCapacity]) {
+  expireHttp(nowUs);
+  size_t count = 0;
+  if (active_.id != kNoRequest && active_.origin == RequestOrigin::Http) {
+    output[count++] = {active_.id, HttpJobState::Executing};
+  }
+  for (size_t offset = 0; offset < pendingCount_; ++offset) {
+    const auto& job = pending_[(head_ + offset) % kPendingCapacity];
+    if (job.origin == RequestOrigin::Http) output[count++] = {job.id, HttpJobState::Pending};
+  }
+  for (size_t offset = 0; offset < httpCount_; ++offset) {
+    const auto& result = httpHistory_[(httpHead_ + offset) % kHttpHistoryCapacity];
+    output[count++] = {result.id, result.state == RequestState::Completed ? HttpJobState::Completed : HttpJobState::Failed};
+  }
+  return count;
+}
+
 RequestState RequestScheduler::state(RequestId id) const {
   if (id == kNoRequest) return RequestState::Unknown;
   if (id == active_.id) return RequestState::Executing;
