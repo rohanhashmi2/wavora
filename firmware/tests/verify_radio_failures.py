@@ -84,8 +84,8 @@ CASES = {
     "serial": (
         "Radio error: -30",
         "Transmission outcome uncertain; lamp state unknown.",
-        "LED strip cycle unknown; use tw, tc, or tn to reset it.",
-        "===== WAVORA V2 =====",
+        "LED strip cycle unknown; use 4w, 4c, or 4n to reset it.",
+        "===== WAVORA =====",
         "LED Strip -> Warmer | 0xBE5C04",
         "LED Strip -> Cycle | 0xBE5C07",
         "Radio error: -22",
@@ -95,12 +95,13 @@ CASES = {
 }
 
 SERIAL_CASES = {
+    "serial-numeric-rejections": ("Request 1 accepted.", "Corner Right -> ON | 0x98CA41"),
     "serial-lines": (
         "Enter a two-character command.",
         "Unknown action.",
         "Unknown device.",
         "Invalid character in command.",
-        "===== WAVORA V2 =====",
+        "===== WAVORA =====",
         "Corner Right -> Brighter | 0x98CA2F",
         "Corner Right -> OFF | 0x98CA1A",
         "Corner Left -> OFF | 0x9E0C1A",
@@ -115,10 +116,10 @@ SERIAL_CASES = {
         "Corner Left -> ON | 0x9E0C41",
     ),
     "serial-faulted": (
-        "===== WAVORA V2 =====",
+        "===== WAVORA =====",
         "Radio error: -10",
         "Radio unavailable; power-cycle controller and radio.",
-        "===== WAVORA V2 =====",
+        "===== WAVORA =====",
         "Radio unavailable; power-cycle controller and radio.",
         "Lighting worker: running; radio initialization failed.",
     ),
@@ -170,11 +171,11 @@ SERIAL_CASES = {
 
 SERIAL_COUNTS = {
     "serial-lines": {"serial: Enter a two-character command.": 4, "serial: Invalid character in command.": 3,
-                     "===== WAVORA V2 =====": 2},
+                     "===== WAVORA =====": 2},
     "serial-fragments": {"serial: Enter a two-character command.": 1},
     "serial-overflow": {"serial: Command line too long.": 1, "serial: Enter a two-character command.": 0},
     "serial-faulted": {"serial: Radio unavailable; power-cycle controller and radio.": 3,
-                       "===== WAVORA V2 =====": 2},
+                       "===== WAVORA =====": 2},
     "serial-worker": {
         **{f"serial: Request {i} accepted.": 1 for i in range(1, 6)},
         **{f"serial: Request {i} completed.": 1 for i in (1, 3, 4, 5)},
@@ -183,7 +184,7 @@ SERIAL_COUNTS = {
     },
     "serial-lighting": {"serial: Enter a two-character command.": 1,
                         "serial: Invalid lighting request.": 13,
-                        "serial: Use an individual device key: r, l, s, or t.": 2,
+                        "serial: Use an individual device key: 1, 2, 3, or 4.": 2,
                         "serial: Command line too long.": 1},
     "serial-batch": {"serial: Invalid lighting request.": 9,
                      "serial: Invalid character in command.": 1,

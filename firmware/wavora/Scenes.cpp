@@ -4,9 +4,9 @@ namespace wavora {
 
 namespace {
 constexpr SceneTarget kOff{false, 0};
-static_assert(kDeviceCount == 4 && static_cast<uint8_t>(DeviceId::CornerRight) == 0 &&
-              static_cast<uint8_t>(DeviceId::CornerLeft) == 1 && static_cast<uint8_t>(DeviceId::Spiral) == 2 &&
-              static_cast<uint8_t>(DeviceId::LedStrip) == 3, "Scene target order must match stable IDs");
+static_assert(kDeviceCount == 4 && static_cast<uint8_t>(DeviceId::Light01) == 0 &&
+              static_cast<uint8_t>(DeviceId::Light02) == 1 && static_cast<uint8_t>(DeviceId::Light03) == 2 &&
+              static_cast<uint8_t>(DeviceId::Light04) == 3, "Scene target order must match stable IDs");
 }  // namespace
 
 const Scene kScenes[] = {

@@ -448,7 +448,7 @@ void restJobs() {
   provisioned = true;
   const auto cookie = logIn(1);
   scheduler.setBootEpoch(kBoot);
-  const auto on = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  const auto on = LightingRequest::individual(DeviceId::Light01, Action::On);
   ScheduledRequest work{};
   auto start = [&](RequestId id) {
     assert(scheduler.startNext(work) == StartStatus::Started && work.id == id);
@@ -499,7 +499,7 @@ void restJobs() {
   FinishedRequest serial{};
   assert(scheduler.consumeOldest(serial) && serial.id == 1);  // No REST read consumed this result.
   complete(); start(5); complete(); start(6); complete();
-  assert(scheduler.submitHttp(LightingRequest::target(DeviceId::Spiral, LightingDimension::Brightness, 50)).id.sequence == 7);
+  assert(scheduler.submitHttp(LightingRequest::target(DeviceId::Light03, LightingDimension::Brightness, 50)).id.sequence == 7);
   start(7); complete();
   emit("preflight", restGet("/api/v1/jobs/fedcba9876543210-00000007", cookie, "200 OK").body);
   for (RequestId id : {8u, 9u}) {
@@ -523,7 +523,7 @@ void restJobs() {
 constexpr char kKeyA[] = "11111111111111111111111111111111";
 constexpr char kKeyB[] = "22222222222222222222222222222222";
 constexpr char kKeyC[] = "33333333333333333333333333333333";
-constexpr char kActionPath[] = "/api/v1/devices/corner-right/actions";
+constexpr char kActionPath[] = "/api/v1/devices/light-01/actions";
 constexpr char kOn[] = "{\"action\":\"on\"}";
 
 httpd_req_t mutation(const char* path, const char* json, const std::string& cookie, const char* csrf,
@@ -568,11 +568,11 @@ void mutationRoutes() {
   struct Case { const char* path; const char* json; RequestKind kind; };
   constexpr Case cases[] = {
     {kActionPath, kOn, RequestKind::Individual},
-    {"/api/v1/devices/corner-right/calibrations", "{\"kind\":\"full\"}", RequestKind::Calibration},
-    {"/api/v1/devices/corner-right/targets", "{\"percent\":50,\"dimension\":\"brightness\"}", RequestKind::Target},
-    {"/api/v1/targets", "{\"deviceIds\":[\"corner-left\",\"corner-right\"],\"dimension\":\"brightness\",\"percent\":100}",
+    {"/api/v1/devices/light-01/calibrations", "{\"kind\":\"full\"}", RequestKind::Calibration},
+    {"/api/v1/devices/light-01/targets", "{\"percent\":50,\"dimension\":\"brightness\"}", RequestKind::Target},
+    {"/api/v1/targets", "{\"deviceIds\":[\"light-02\",\"light-01\"],\"dimension\":\"brightness\",\"percent\":100}",
      RequestKind::SelectedTargets},
-    {"/api/v1/temperature-preference", "{\"preference\":\"neutral\",\"deviceIds\":[\"corner-right\"]}",
+    {"/api/v1/temperature-preference", "{\"preference\":\"neutral\",\"deviceIds\":[\"light-01\"]}",
      RequestKind::TemperaturePreference},
     {"/api/v1/scenes/movie/activate", "{}", RequestKind::Scene},
     {"/api/v1/master/power", "{\"power\":\"off\"}", RequestKind::All},
@@ -613,20 +613,29 @@ void mutationDenied() {
   for (const char* body : {"{\"dimension\":\"brightness\",\"percent\":-1}", "{\"dimension\":\"brightness\",\"percent\":101}",
       "{\"dimension\":\"brightness\",\"percent\":01}", "{\"dimension\":\"temperature\",\"percent\":1e2}",
       "{\"dimension\":\"color\",\"percent\":0}", "{\"dimension\":\"brightness\",\"percent\":50.0}"}) {
-    reject("/api/v1/devices/corner-right/targets", body);
+    reject("/api/v1/devices/light-01/targets", body);
   }
   for (const char* body : {"{\"dimension\":\"brightness\",\"percent\":50,\"deviceIds\":[]}",
-      "{\"dimension\":\"brightness\",\"percent\":50,\"deviceIds\":[\"spiral\",\"spiral\"]}",
+      "{\"dimension\":\"brightness\",\"percent\":50,\"deviceIds\":[\"light-03\",\"light-03\"]}",
       "{\"dimension\":\"temperature\",\"percent\":0,\"deviceIds\":[\"unknown\"]}",
-      "{\"dimension\":\"brightness\",\"percent\":0,\"deviceIds\":[[\"spiral\"]]}",
+      "{\"dimension\":\"brightness\",\"percent\":0,\"deviceIds\":[[\"light-03\"]]}",
       "{\"dimension\":\"brightness\",\"percent\":0}"}) reject("/api/v1/targets", body);
-  reject("/api/v1/devices/Corner-right/actions", kOn);
-  reject("/api/v1/devices/corner%2dright/actions", kOn);
-  reject("/api/v1/master/power", "{\"power\":\"on\",\"deviceIds\":[\"spiral\"]}");
+  reject("/api/v1/devices/Light-01/actions", kOn);
+  reject("/api/v1/devices/light%2d01/actions", kOn);
+  for (const char* oldId : {"corner-right", "corner-left", "spiral", "led-strip"}) {
+    const auto path = std::string("/api/v1/devices/") + oldId;
+    reject((path + "/actions").c_str(), kOn);
+    reject((path + "/calibrations").c_str(), "{\"kind\":\"full\"}");
+    reject((path + "/targets").c_str(), "{\"dimension\":\"brightness\",\"percent\":50}");
+    const auto selection = std::string("\"deviceIds\":[\"") + oldId + "\"]}";
+    reject("/api/v1/targets", ("{\"dimension\":\"brightness\",\"percent\":50," + selection).c_str());
+    reject("/api/v1/temperature-preference", ("{\"preference\":\"warm\"," + selection).c_str());
+  }
+  reject("/api/v1/master/power", "{\"power\":\"on\",\"deviceIds\":[\"light-03\"]}");
   reject("/api/v1/scenes/Cozy/activate", "{}");
   reject("/api/v1/scenes/cozy/activate", "{\"preference\":\"cool\"}");
   reject("/api/v1/temperature-preference", "{\"preference\":\"cool\",\"deviceIds\":[]}");
-  reject("/api/v1/devices/spiral/calibrations", "{\"kind\":\"temperature\"}");
+  reject("/api/v1/devices/light-03/calibrations", "{\"kind\":\"temperature\"}");
   auto req = mutation(kActionPath, kOn, "", csrf.c_str());
   postMutation(req, "401 Unauthorized");
   const std::string invalidCookie = "wavora_session=" + std::string(wavora::web::kTokenHex, 'f');
@@ -692,7 +701,7 @@ void mutationJobs() {
   provisioned = true;
   scheduler.setBootEpoch(kBoot);
   const auto cookie = logIn(1), csrf = sessionGet(cookie, "200 OK");
-  const auto serial = LightingRequest::individual(DeviceId::Spiral, Action::On);
+  const auto serial = LightingRequest::individual(DeviceId::Light03, Action::On);
   assert(scheduler.submit(serial).id == 1);
   auto a = mutation(kActionPath, kOn, cookie, csrf.c_str());
   postMutation(a, "202 Accepted");

@@ -294,7 +294,7 @@ void writeDevices(JsonWriter& json) {
     json.raw("{\"id\":");
     json.string(deviceKey(device.id));
     json.raw(",\"name\":");
-    json.string(device.name);
+    json.string(deviceDisplayName(device.id));
     json.raw(",\"capabilities\":{\"power\":true,\"relativeBrightness\":");
     json.boolean(caps.relativeBrightness);
     json.raw(",\"relativeTemperature\":");

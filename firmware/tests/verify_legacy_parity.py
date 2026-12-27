@@ -122,8 +122,18 @@ void setup();
 void loop();
 
 void run(const std::string& input) {
+  // Keep the historical input as the comparison key. Only the live sketch
+  // receives the equivalent numeric device key; the second byte is an action.
   std::printf("input: %s\n", input.c_str());
-  Serial.input = input + '\n';
+  std::string command = input;
+#ifdef ASYNC_SKETCH
+  const auto pos = command.find_first_not_of(" \t\r");
+  if (pos != std::string::npos) {
+    const auto legacyKey = std::string("rlstRLST").find(command[pos]);
+    if (legacyKey != std::string::npos) command[pos] = "1234"[legacyKey % 4];
+  }
+#endif
+  Serial.input = command + '\n';
   loop();
   assert(Serial.input.empty());
 #ifdef ASYNC_SKETCH
@@ -198,6 +208,15 @@ def main():
         markers = reference.count("read delimiter 10")
         if markers != sum(line.startswith("input: ") for line in reference):
             raise SystemExit("Expected one legacy readStringUntil marker per input line")
+        serial_migration = {
+            "===== WAVORA V2 =====": "===== WAVORA =====",
+            "r = Corner Right": "1 = Corner Right",
+            "l = Corner Left": "2 = Corner Left",
+            "s = Spiral Lamp": "3 = Spiral Lamp",
+            "t = LED Strip": "4 = LED Strip",
+            "Examples: r+, lw, s0, t1": "Examples: 11, 10, 2+, 3-, 4w, a0",
+        }
+
         def block_traces(lines, legacy):
             # Compare input boundaries, all RF/board events, and exact ordered
             # Serial text. Async completion moves only the report placement.
@@ -226,6 +245,10 @@ def main():
                 elif line.startswith(("baud ", "ms ", "us ", "write ", "mode ", "radio ", "spi ", "module ")):
                     events.append(line)
                 else:
+                    if legacy:
+                        prefix = "serial: " if line.startswith("serial: ") else ""
+                        text = line[len(prefix):]
+                        line = prefix + serial_migration.get(text, text)
                     reports.append(line)
 
         for line, (before, after) in enumerate(itertools.zip_longest(
@@ -243,6 +266,54 @@ def main():
             f"Parity OK: {len(actual)} trace lines, 90 mock transmissions, all 34 RF words "
             f"({markers} legacy-only read markers excluded)"
         )
+
+        config = modular.parent / "HouseholdConfig.h"
+        original = config.read_text(encoding="utf-8")
+        rows = [line for line in original.splitlines() if line.startswith("  {DeviceId::")]
+        assert len(rows) == 4
+        valid = original.replace("\n".join(rows), "\n".join(reversed(rows)))
+        names = ("Corner Right", "Corner Left", "Spiral Lamp", "LED Strip")
+        renamed = ("North", "South", "Desk", "Shelf")
+        for before, after in zip(names, renamed):
+            valid = valid.replace(f'"{before}"', f'"{after}"')
+        config.write_text(valid, encoding="utf-8")
+        expected = actual[:]
+        for i, line in enumerate(expected):
+            if line.startswith("serial: "):
+                for before, after in zip(names, renamed):
+                    line = line.replace(before, after)
+                expected[i] = line
+        assert trace(modular, sorted(modular.parent.glob("*.cpp"))) == expected
+        print("PASS reordered/renamed configuration: exact RF trace and Serial output except configured labels")
+
+        invalid_rows = (
+            original.replace(rows[0] + "\n", ""),
+            original.replace("DeviceId::Light01", "DeviceId::Light02"),
+            original.replace("DeviceId::Light01", "static_cast<DeviceId>(255)"),
+        )
+        invalid_labels = (
+            original.replace('"Corner Right"', '""'),
+            original.replace('"Corner Right"', f'"{"x" * 49}"'),
+            original.replace('"Living Room"', f'"{"x" * 49}"', 1),
+            original.replace('"Corner Right"', '" Edge"'),
+            original.replace('"Corner Right"', r'"Embedded\0NUL"'),
+            original.replace('"Living Room"', r'"Room\nTwo"', 1),
+            original.replace('"Corner Right"', r'"\xc0\xaf"'),
+            original.replace('"Corner Right"', r'"\xed\xa0\x80"'),
+            original.replace('"Corner Right"', r'"\xf4\x90\x80\x80"'),
+            original.replace('"Corner Right"', r'"\xc2\x9f"'),
+            original.replace('"Corner Right"', r'"\xe2\x82"'),
+        )
+        for cases, message in ((invalid_rows, "one row per known device ID"),
+                               (invalid_labels, "valid UTF-8 bytes")):
+            for content in cases:
+                config.write_text(content, encoding="utf-8")
+                result = subprocess.run(
+                    [os.environ.get("CXX", "c++"), "-std=c++11", "-fsyntax-only", modular.parent / "Devices.cpp"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                assert result.returncode != 0 and message in result.stderr, result.stderr
+        print(f"PASS compile-time configuration validation: {len(invalid_rows) + len(invalid_labels)} rejected fixtures")
 
 
 if __name__ == "__main__":

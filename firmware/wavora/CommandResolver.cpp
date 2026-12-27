@@ -9,7 +9,7 @@ PreparedCommand CommandResolver::prepare(const Device& device, Action action) co
 
   uint8_t command = device.commands[static_cast<size_t>(action)];
   CycleChange change = CycleChange::None;
-  if (device.id == DeviceId::LedStrip) {
+  if (device.id == DeviceId::Light04) {
     if (action == Action::Cycle) {
       if (nextStripPreset_ >= device.capabilities.temperaturePresetCount) {
         return {PrepareStatus::CycleUnknown, 0, CycleChange::None};

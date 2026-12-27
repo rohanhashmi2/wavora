@@ -11,15 +11,17 @@ On a TX failure, cleanup requests standby once. If pulses ran, the firmware alre
 
 ## LED strip cycle
 
-Preparing a command does not change the preset index. A successful send commits the next preset or the existing reset to 2700 K; a pre-emission failure leaves the index alone. An uncertain cycle or reset makes the index unknown. While unknown, `tt` and `at` are rejected before any transmission. Invalid or unsupported commands likewise send nothing.
+Preparing a command does not change the preset index. A successful send commits the next preset or the existing reset to 2700 K; a pre-emission failure leaves the index alone. An uncertain cycle or reset makes the index unknown. While unknown, `4t` and `at` are rejected before any transmission. Invalid or unsupported commands likewise send nothing.
 
-If the radio is available, explicitly send `tw`, `tc`, or `tn` to re-establish the software cycle. These are the existing warmer, cooler, or night commands and **do change the lamp if it responds**. If the requested command succeeds at the transmitter, the next cycle starts at 2700 K, followed by 4000 K and 6500 K. A failed reset does not clear an unknown index, and there is no hidden synchronization command. A power cycle also resets the volatile index to its startup value, not the physical lamp state.
+If the radio is available, explicitly send `4w`, `4c`, or `4n` to re-establish the software cycle. These are the existing warmer, cooler, or night commands and **do change the lamp if it responds**. If the requested command succeeds at the transmitter, the next cycle starts at 2700 K, followed by 4000 K and 6500 K. A failed reset does not clear an unknown index, and there is no hidden synchronization command. A power cycle also resets the volatile index to its startup value, not the physical lamp state.
 
 Group sends report each attempted command in order. A radio error stops the group without undoing completed sends or attempting the remaining lamps.
 
 ## Serial input
 
 Use 115200 baud and select **Newline** or **Both NL & CR**. Input is case-insensitive, trims leading and trailing ASCII whitespace, and uses LF to finish each line. A CR before LF is accepted; a bare CR is not a delimiter. `m` shows the menu.
+
+Two-character actions use a device digit `1`–`4` or `a` first; the second character is an action (`1`, `0`, `+`, `-`, `w`, `c`, `t`, or `n`). For example, `11` turns Light01 on, `4t` cycles Light04, and `a0` turns all devices off. Former device letters `r/l/s/t` are rejected in device positions; `t` still means cycle as an action and temperature as a `set` dimension. Extended commands use separate tokens: `set a b 12` targets 12% for all eligible lamps, while `set a b 12 34` targets that percentage only for Light03 and Light04. A list is one token of distinct digits.
 
 The sketch reads at most 16 available bytes and handles at most one complete line per loop. A line can have up to 32 bytes before LF, including spaces and any CR. If a line exceeds that limit, all remaining bytes up to LF are discarded and one `Command line too long.` rejection is printed. Embedded non-printable or non-ASCII bytes are rejected; empty lines and malformed commands do not send RF.
 
@@ -31,14 +33,14 @@ There is no partial-line timeout. Unfinished input stays buffered until LF or re
 
 ### Developer lighting commands
 
-Use individual lamp keys `r`, `l`, `s`, or `t`. Only `set` also accepts `a`. Separate tokens with spaces. Percentages are one to three decimal digits representing `0–100`; signs, decimal points, and extra tokens are rejected.
+Use individual lamp keys `1`, `2`, `3`, or `4`. Among the extended commands below, only `set` accepts `a` in the device position. Separate tokens with spaces. Percentages are one to three decimal digits representing `0–100`; signs, decimal points, and extra tokens are rejected.
 
-- `state r` — show estimated power, mode, native levels and their normalized percentages, or `unknown`. Sends nothing.
-- `cal r` — explicitly calibrate the warmest temperature, then minimum brightness. It may first exit night mode. Requires estimated power on; it never powers on implicitly.
-- `cal r b` — calibrate minimum brightness without sending a temperature command. Requires estimated power on and estimated normal mode.
-- `set r b 50` or `set r t 80` — set one normalized brightness or temperature target using relative commands. A known estimate in normal mode is required; calibrate explicitly if the level is unknown. A temperature change invalidates brightness, so use `cal r b` before setting brightness again if that estimate is unknown. Brightness 0% is minimum, not off.
+- `state 1` — show estimated power, mode, native levels and their normalized percentages, or `unknown`. Sends nothing.
+- `cal 1` — explicitly calibrate the warmest temperature, then minimum brightness. It may first exit night mode. Requires estimated power on; it never powers on implicitly.
+- `cal 1 b` — calibrate minimum brightness without sending a temperature command. Requires estimated power on and estimated normal mode.
+- `set 1 b 50` or `set 1 t 80` — set one normalized brightness or temperature target using relative commands. A known estimate in normal mode is required; calibrate explicitly if the level is unknown. A temperature change invalidates brightness, so use `cal 1 b` before setting brightness again if that estimate is unknown. Brightness 0% is minimum, not off.
 - `set a b 50` or `set a t 80` — request a target for all eligible lamps.
-- `set a b 50 rl` or `set a t 80 rlt` — request a target only for the listed lamps. The optional selector is one token of distinct individual keys; order and case do not matter. Duplicate keys, `a` within the selector, and selectors on individual `set` commands are rejected.
+- `set a b 50 12` or `set a t 80 124` — request a target only for the listed lamps. The optional selector is one token of distinct individual digits; order does not matter. Duplicate keys, `a` within the selector, and selectors on individual `set` commands are rejected.
 
 Commands report completion or refusal. Completion is an estimate based on successful RF sends, not lamp acknowledgment. On the first failure the sequence stops; if emission was uncertain, the relevant lamp's estimates become unknown and the command is never automatically replayed. The synchronous [sequence limits and pacing](architecture.md#individual-calibration-and-target-execution) still apply inside the worker.
 
@@ -46,7 +48,7 @@ Commands report completion or refusal. Completion is an estimate based on succes
 
 ### Fixed scenes
 
-Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. Scene activation uses the current temperature preference without changing it. The menu and all existing commands are unchanged.
+Send `scene cozy`, `scene movie`, `scene gaming`, `scene hangout`, `scene late-night`, or `scene ambient`. Names are case-insensitive; temperature arguments, extra tokens, and unknown names are rejected. Scene activation uses the current temperature preference without changing it. Scene keys and activation behavior are unchanged.
 
 The [approved scene table and execution bounds](architecture.md#fixed-lighting-scenes) define what activation authorizes: power changes and visible calibration where needed, then target setting one lamp at a time. Already-matching lamps are reported as skipped. On failure check the reported results: the firmware neither retries nor rolls back, and later lamps in that scene stay unattempted. Completion describes estimated state, not measured output or lamp acknowledgment.
 
@@ -54,8 +56,8 @@ The [approved scene table and execution bounds](architecture.md#fixed-lighting-s
 
 - `temp` — show the selected preference without sending RF. This is not a lamp state.
 - `temp warm`, `temp neutral`, `temp cool` — set the preference and adjust eligible lamps to 0%, 50%, or 100% temperature. Warm is the startup default; nothing is sent at startup.
-- `temp neutral rl` — adjust only the corners for this request. The optional selector is one token of distinct `r`, `l`, `s`, `t` keys; case and order do not matter. The preference still applies globally to future scenes.
+- `temp neutral 12` — adjust only the corners for this request. The optional selector is one token of distinct `1`, `2`, `3`, `4` keys; order does not matter. The preference still applies globally to future scenes.
 
 Off and unknown-power lamps are skipped without changing power. Lamps already at the target need no sends or brightness estimate. Every other selected lamp estimated on must have normal mode and known temperature and brightness; if any does not, the entire request is refused before RF. A valid no-op can update the preference. A failed operation retains the previous preference without retrying or rolling back, so lamps may no longer match it. Manual `set` and the legacy relative commands do not change the stored preference.
 
-Use `state r` (or the matching lamp key) to inspect estimates after a refusal or interruption. If only brightness is unknown and the lamp is estimated on in normal mode, `cal r b` establishes minimum brightness; then set the brightness you want preserved. If temperature or normal mode is unknown, `cal r` establishes both baselines for a lamp estimated on; it may visibly change both settings. A lamp with unknown power must be deliberately controlled or excluded. Do not retry an uncertain send blindly. [Restoration and pacing](architecture.md#independent-temperature-preferences) can visibly dim lamps and occupy the worker for many seconds while Serial remains available.
+Use `state 1` (or the matching lamp key) to inspect estimates after a refusal or interruption. If only brightness is unknown and the lamp is estimated on in normal mode, `cal 1 b` establishes minimum brightness; then set the brightness you want preserved. If temperature or normal mode is unknown, `cal 1` establishes both baselines for a lamp estimated on; it may visibly change both settings. A lamp with unknown power must be deliberately controlled or excluded. Do not retry an uncertain send blindly. [Restoration and pacing](architecture.md#independent-temperature-preferences) can visibly dim lamps and occupy the worker for many seconds while Serial remains available.

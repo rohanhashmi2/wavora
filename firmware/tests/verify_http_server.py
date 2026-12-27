@@ -16,8 +16,9 @@ def main():
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
     firmware = tests.parent / "wavora"
+    mock_credentials = '#define SECRET_SSID "mock"\n#define SECRET_PASS "mock"\n'
     variants = (
-        ("configured", '#define SECRET_SSID "mock"\n#define SECRET_PASS "mock"\n', (
+        ("configured", mock_credentials, (
             "lifecycle", "startup-race", "teardown-race", "task-failure", "start-failure", "route-failure",
             "error-route-failure", "stop-failure", "registration-cleanup-failure",
             "auth", "expiry", "capacity", "limits", "malformed", "credential-races", "client-disconnect",
@@ -29,6 +30,7 @@ def main():
         ("password-only", '#define SECRET_PASS "mock"\n', ("disabled",)),
         ("empty-ssid", '#define SECRET_SSID ""\n#define SECRET_PASS "mock"\n', ("disabled",)),
         ("empty-password", '#define SECRET_SSID "mock"\n#define SECRET_PASS ""\n', ("disabled",)),
+        ("custom-labels", mock_credentials, ("rest-schema", "mutation-routes")),
     )
     with tempfile.TemporaryDirectory(prefix="wavora-http-") as directory:
         root = Path(directory)
@@ -36,7 +38,7 @@ def main():
         # never consulted through the compiler's quoted-include search.
         for name in ("HttpServer.cpp", "HttpServer.h", "WifiManager.h", "DiscoveryManager.h",
                      "BrowserAuth.cpp", "BrowserAuth.h", "BrowserPages.h", "AdminAccess.h", "AdminCredentials.h",
-                     "LightingWorker.h", "DeviceSelection.h", "RfTransmitter.h", "RfProtocol.h"):
+                     "LightingWorker.h", "DeviceSelection.h", "HouseholdConfig.h", "RfTransmitter.h", "RfProtocol.h"):
             shutil.copyfile(firmware / name, root / name)
         modules = ("Actions", "CommandResolver", "CommandService", "Devices", "LightingPlanner",
                    "LightingRequests", "LightingState", "RequestScheduler", "RestRead", "RestWrite", "Scenes")
@@ -53,6 +55,17 @@ def main():
         (root / "freertos/task.h").write_text("using TaskHandle_t = void*;\n")
         flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if args.ubsan else []
         for name, credentials, scenarios in variants:
+            labels = ["Corner Right", "Corner Left", "Spiral Lamp", "LED Strip"]
+            if name == "custom-labels":
+                config = root / "HouseholdConfig.h"
+                original = config.read_text(encoding="utf-8")
+                rows = [line for line in original.splitlines() if line.startswith("  {DeviceId::")]
+                labels[0] = 'Café "North" \\ ☀ 🌙'
+                labels[1] = "x" * 48
+                reordered = original.replace("\n".join(rows), "\n".join(reversed(rows)))
+                config.write_text(reordered.replace('"Corner Right"', r'"Café \"North\" \\ ☀ 🌙"')
+                                  .replace('"Corner Left"', f'"{labels[1]}"')
+                                  .replace('"Living Room"', '"Private test room"'), encoding="utf-8")
             secrets = root / "arduino_secrets.h"
             if secrets.exists():
                 secrets.unlink()
@@ -77,18 +90,19 @@ def main():
                             documents[key] = json.loads(body)
                         else:
                             print(line)
-                    check_rest(scenario, documents)
+                    check_rest(scenario, documents, labels)
                 else:
                     subprocess.run([executable, scenario], check=True, timeout=5)
 
 
-def check_rest(scenario, docs):
-    ids = ["corner-right", "corner-left", "spiral", "led-strip"]
+def check_rest(scenario, docs, labels):
+    ids = ["light-01", "light-02", "light-03", "light-04"]
     if scenario == "rest-schema":
         devices = docs["devices"]["devices"]
         assert [d["id"] for d in devices] == ids
-        assert [d["name"] for d in devices] == ["Corner Right", "Corner Left", "Spiral Lamp", "LED Strip"]
+        assert [d["name"] for d in devices] == labels
         for index, device in enumerate(devices):
+            assert set(device) == {"id", "name", "capabilities", "nativeRanges"}
             highest = 10 if index == 3 else 6
             assert device["nativeRanges"] == {
                 dim: {"min": 0, "max": highest} for dim in ("brightness", "temperature")
@@ -108,6 +122,7 @@ def check_rest(scenario, docs):
         assert all(t["power"] == ("off" if t["brightnessPercent"] is None else "on")
                    for scene in scenes for t in scene["targets"])
         initial, active, finished = (docs[name] for name in ("initial", "active", "finished"))
+        assert all([device["id"] for device in state["devices"]] == ids for state in (initial, active, finished))
         assert initial["bootId"] == finished["bootId"] == "fedcba9876543210"
         assert initial["lastFinished"] is None and not initial["active"]
         for device in initial["devices"]:
@@ -149,6 +164,9 @@ def check_rest(scenario, docs):
         assert [d["status"] for d in batch["devices"]] == ["rejected"] + ["skipped_unknown_power"] * 3
         scene = docs["scene"]["result"]
         assert scene["status"] == "completed" and all(d["status"] == "skipped" for d in scene["devices"])
+        for result in (failed, batch, scene):
+            assert [d["deviceId"] for d in result["devices"]] == ids
+        assert docs["preflight"]["result"]["devices"][0]["deviceId"] == ids[2]
         assert all("word" not in repr(doc) and "cleanupCode" not in repr(doc) and "-82" not in repr(doc)
                    for doc in docs.values())
 

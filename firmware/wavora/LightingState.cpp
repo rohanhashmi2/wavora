@@ -42,7 +42,7 @@ EstimatedLightingState nextLightingState(EstimatedLightingState prior, const Dev
                                           action == Action::Cooler) : kUnknownNativeLevel;
         prior.brightness = kUnknownNativeLevel;
         // A temperature adjustment exits strip night mode on a lit strip.
-        prior.mode = on && (normal || device.id == DeviceId::LedStrip)
+        prior.mode = on && (normal || device.id == DeviceId::Light04)
           ? EstimatedMode::Normal : EstimatedMode::Unknown;
       }
       break;

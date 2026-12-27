@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 #include "LightingState.h"
 
@@ -14,12 +15,23 @@ bool same(EstimatedLightingState a, EstimatedLightingState b) {
 
 void registryAndState() {
   LightingState state;
-  for (const Device& device : kDevices) {
+  const DeviceId order[] = {DeviceId::Light01, DeviceId::Light02, DeviceId::Light03, DeviceId::Light04};
+  const char* keys[] = {"light-01", "light-02", "light-03", "light-04"};
+  const uint16_t addresses[] = {0x98CA, 0x9E0C, 0x08C5, 0xBE5C};
+  const unsigned int gaps[] = {8420, 8400, 8080, 12200};
+  static_assert(kDeviceCount == sizeof(order) / sizeof(order[0]), "Initial household has four RF bindings");
+  for (size_t i = 0; i < kDeviceCount; ++i) {
+    const auto& device = kDevices[i];
+    assert(device.id == order[i] && static_cast<size_t>(device.id) == i && device.serialKey == "1234"[i]);
+    assert(std::strcmp(deviceKey(device.id), keys[i]) == 0);
+    assert(device.address == addresses[i] && device.frameGapUs == gaps[i]);
+    assert(device.frequencyHz == (i == 3 ? 434025000u : 433925000u));
+    assert(device.protocol == (i == 3 ? RfProtocol::StripOok : RfProtocol::FloorOok));
     assert(findDeviceById(device.id) == &device);
     assert(findDeviceBySerialKey(device.serialKey) == &device);
     assert(state.find(device.id) && same(*state.find(device.id), {}));
     const auto& caps = device.capabilities;
-    const bool strip = device.id == DeviceId::LedStrip;
+    const bool strip = device.id == DeviceId::Light04;
     assert(caps.brightnessLevels == (strip ? 11 : 7));
     assert(caps.temperatureLevels == (strip ? 11 : 7));
     assert(caps.relativeBrightness && caps.relativeTemperature && caps.nightMode);
@@ -27,23 +39,23 @@ void registryAndState() {
     assert(caps.temperaturePresetCount == (strip ? 3u : 0u));
     assert((caps.temperaturePresets != nullptr) == strip);
   }
-  const auto* presets = findDeviceById(DeviceId::LedStrip)->capabilities.temperaturePresets;
+  const auto* presets = findDeviceById(DeviceId::Light04)->capabilities.temperaturePresets;
   assert(presets[0].nominalKelvin == 2700 && presets[0].command == 0x07);
   assert(presets[1].nominalKelvin == 4000 && presets[1].command == 0x09);
   assert(presets[2].nominalKelvin == 6500 && presets[2].command == 0x0C);
 
-  state.observe(DeviceId::CornerRight, Action::On, RadioOutcome::Sent);
-  state.observe(DeviceId::CornerLeft, Action::Off, RadioOutcome::Sent);
-  state.observe(DeviceId::LedStrip, Action::Warmer, RadioOutcome::Sent);
+  state.observe(DeviceId::Light01, Action::On, RadioOutcome::Sent);
+  state.observe(DeviceId::Light02, Action::Off, RadioOutcome::Sent);
+  state.observe(DeviceId::Light04, Action::Warmer, RadioOutcome::Sent);
   const auto invalid = static_cast<DeviceId>(255);
   assert(findDeviceById(invalid) == nullptr && state.find(invalid) == nullptr);
   state.observe(invalid, Action::Night, RadioOutcome::Uncertain);
-  state.observe(DeviceId::CornerRight, Action::Count, RadioOutcome::Uncertain);
-  state.observe(DeviceId::CornerRight, static_cast<Action>(255), RadioOutcome::Sent);
-  assert(state.find(DeviceId::CornerRight)->power == EstimatedPower::On);
-  assert(state.find(DeviceId::CornerLeft)->power == EstimatedPower::Off);
-  assert(same(*state.find(DeviceId::Spiral), {}));
-  assert(same(*state.find(DeviceId::LedStrip), {}));
+  state.observe(DeviceId::Light01, Action::Count, RadioOutcome::Uncertain);
+  state.observe(DeviceId::Light01, static_cast<Action>(255), RadioOutcome::Sent);
+  assert(state.find(DeviceId::Light01)->power == EstimatedPower::On);
+  assert(state.find(DeviceId::Light02)->power == EstimatedPower::Off);
+  assert(same(*state.find(DeviceId::Light03), {}));
+  assert(same(*state.find(DeviceId::Light04), {}));
 }
 
 void relativeLevels(const Device& device) {
@@ -108,7 +120,7 @@ void modesAndOutcomes(const Device& device) {
   assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);
   assert(same(nextLightingState(next, device, Action::Brighter, RadioOutcome::Sent), next));
   next = nextLightingState(next, device, Action::Cooler, RadioOutcome::Sent);
-  assert(next.mode == (device.id == DeviceId::LedStrip ? EstimatedMode::Normal : EstimatedMode::Unknown));
+  assert(next.mode == (device.id == DeviceId::Light04 ? EstimatedMode::Normal : EstimatedMode::Unknown));
   assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);
 
   next = nextLightingState(fixture, device, Action::Off, RadioOutcome::Sent);

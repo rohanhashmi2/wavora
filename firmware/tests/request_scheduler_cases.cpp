@@ -64,7 +64,7 @@ void invalidRequests() {
   const auto badDevice = static_cast<DeviceId>(255);
   const auto badDimension = static_cast<LightingDimension>(255);
   const auto brightness = LightingDimension::Brightness;
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const auto selected = only(right);
   for (const auto& request : {
       LightingRequest{}, LightingRequest::individual(badDevice, Action::On),
@@ -92,7 +92,7 @@ void invalidRequests() {
 void fifoAndBackpressure() {
   CommandService service;
   RequestScheduler scheduler;
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const Action actions[] = {Action::On, Action::Off, Action::Brighter, Action::Dimmer,
                             Action::Warmer, Action::Cooler, Action::Cycle, Action::Night};
   const uint32_t words[] = {0x98CA41, 0x98CA1A, 0x98CA2F, 0x98CA3C, 0x98CA82, 0x98CA77, 0x98CA5E, 0x98CA65};
@@ -133,7 +133,7 @@ void fifoAndBackpressure() {
 void executionUsesCurrentState() {
   CommandService service;
   RequestScheduler scheduler;
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const auto brightness = LightingDimension::Brightness;
   const auto temperature = LightingDimension::Temperature;
   const auto selected = only(right);
@@ -194,7 +194,7 @@ void queuedSceneAndPreference() {
   assert(service.temperaturePreference() == TemperaturePreference::Neutral && sends.empty());
   result = run(scheduler, service, scene);
   assert(result.state == RequestState::Completed && result.outcome.scene()->devices[3].execution.sentCount == 32);
-  assert(sends.size() == 35 && service.estimatedState(DeviceId::LedStrip)->temperature == 5);
+  assert(sends.size() == 35 && service.estimatedState(DeviceId::Light04)->temperature == 5);
   result = run(scheduler, service, noOp);
   assert(result.state == RequestState::Completed && sends.size() == 35);
   for (const auto& lamp : result.outcome.scene()->devices) assert(lamp.status == SceneDeviceStatus::Skipped);
@@ -204,7 +204,7 @@ void partialResults() {
   CommandService service;
   RequestScheduler scheduler;
   const auto master = submit(scheduler, LightingRequest::all(Action::On));
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const auto turnOff = submit(scheduler, LightingRequest::individual(right, Action::Off));
   failAt = sends.size() + 1;
   failure = RadioOutcome::Uncertain;
@@ -212,15 +212,15 @@ void partialResults() {
   const auto* report = group.outcome.group();
   assert(group.state == RequestState::Failed && report->count == 2 && sends.size() == 2);
   assert(report->devices[0].device->id == right && report->devices[0].status == CommandStatus::Sent);
-  assert(report->devices[1].device->id == DeviceId::CornerLeft && report->devices[1].status == CommandStatus::RadioError);
+  assert(report->devices[1].device->id == DeviceId::Light02 && report->devices[1].status == CommandStatus::RadioError);
   assert(report->devices[1].radio.outcome == RadioOutcome::Uncertain && report->devices[1].radio.code == -64);
-  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::Unknown);
   assert(scheduler.state(turnOff) == RequestState::Pending);
   failure = RadioOutcome::Sent;
   assert(run(scheduler, service, turnOff).state == RequestState::Completed);
 
   // A queued broadcast can fail preflight because an earlier request made the strip cycle unknown.
-  const auto cycle = submit(scheduler, LightingRequest::individual(DeviceId::LedStrip, Action::Cycle));
+  const auto cycle = submit(scheduler, LightingRequest::individual(DeviceId::Light04, Action::Cycle));
   const auto groupCycle = submit(scheduler, LightingRequest::all(Action::Cycle));
   failAt = sends.size();
   failure = RadioOutcome::Uncertain;
@@ -229,15 +229,15 @@ void partialResults() {
   const auto first = sends.size();
   const auto refused = run(scheduler, service, groupCycle);
   assert(refused.state == RequestState::Failed && refused.outcome.group()->count == 1);
-  assert(refused.outcome.group()->devices[0].device->id == DeviceId::LedStrip);
+  assert(refused.outcome.group()->devices[0].device->id == DeviceId::Light04);
   assert(refused.outcome.group()->devices[0].status == CommandStatus::CycleUnknown && sends.size() == first);
 }
 
 void partialSceneAndBatch() {
   CommandService service;
   RequestScheduler scheduler;
-  const auto right = DeviceId::CornerRight;
-  const auto left = DeviceId::CornerLeft;
+  const auto right = DeviceId::Light01;
+  const auto left = DeviceId::Light02;
   const auto all = DeviceSelection::all();
   failAt = sends.size() + 1;
   failure = RadioOutcome::FailedBeforeEmission;
@@ -271,7 +271,7 @@ void mixedTransport() {
   CommandService service;
   RequestScheduler scheduler;
   scheduler.setBootEpoch(41);
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const auto on = LightingRequest::individual(right, Action::On);
   const auto off = LightingRequest::individual(right, Action::Off);
   const auto first = scheduler.submitHttp(on).id;
@@ -321,7 +321,7 @@ void httpRetention() {
   CommandService service;
   RequestScheduler scheduler;
   scheduler.setBootEpoch(52);
-  const auto request = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  const auto request = LightingRequest::individual(DeviceId::Light01, Action::On);
   FinishedRequest result{};
   ScheduledRequest work{};
   auto complete = [&](uint64_t time) {
@@ -371,7 +371,7 @@ void httpRetention() {
 void httpIdentityBoundaries() {
   CommandService service;
   RequestScheduler scheduler(UINT32_MAX - 1);
-  const auto request = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  const auto request = LightingRequest::individual(DeviceId::Light01, Action::On);
   assert(scheduler.submitHttp(request).id.sequence == 0);
   scheduler.setBootEpoch(61);
   scheduler.setBootEpoch(62);  // Cannot change the identity space after initialization.
@@ -405,10 +405,10 @@ void keyedEviction() {
   CommandService service;
   RequestScheduler scheduler;
   scheduler.setBootEpoch(72);
-  const auto on = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  const auto on = LightingRequest::individual(DeviceId::Light01, Action::On);
   DeviceSelection one, two;
-  assert(one.add(DeviceId::CornerRight) && one.add(DeviceId::CornerLeft));
-  assert(two.add(DeviceId::CornerLeft) && two.add(DeviceId::CornerRight));
+  assert(one.add(DeviceId::Light01) && one.add(DeviceId::Light02));
+  assert(two.add(DeviceId::Light02) && two.add(DeviceId::Light01));
   const auto target = LightingRequest::selectedTargets(one, LightingDimension::Brightness, 50);
   const auto reordered = LightingRequest::selectedTargets(two, LightingDimension::Brightness, 50);
   auto finish = [&](RequestId id) {
@@ -439,7 +439,7 @@ void httpSummaryCapacity() {
   CommandService service;
   RequestScheduler scheduler;
   scheduler.setBootEpoch(71);
-  const auto request = LightingRequest::individual(DeviceId::CornerRight, Action::On);
+  const auto request = LightingRequest::individual(DeviceId::Light01, Action::On);
   ScheduledRequest work{};
   for (size_t i = 0; i < RequestScheduler::kHttpHistoryCapacity; ++i) {
     const auto admission = scheduler.submitHttp(request);

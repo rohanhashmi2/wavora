@@ -23,14 +23,14 @@ Updated December 25, 2026. Supersedes the December 16 LUMI reference; retain the
 
 ## Device registry
 
-Stable IDs are proposed for the application; display names can change. Frequencies are experimentally selected working values, not calibrated carrier measurements.
+Current stable IDs are independent of the editable display names in [`HouseholdConfig.h`](../firmware/wavora/HouseholdConfig.h). The 4C.3D.2 ID migration did not change the RF bindings below. Frequencies are experimentally selected working values, not calibrated carrier measurements.
 
 | Stable ID | Initial display name | Address | Frequency (Hz) | Brightness levels | CCT levels | Protocol |
 |---|---|---|---:|---:|---:|---|
-| corner-right | Corner Lamp Right | 0x98CA | 433925000 | 7 | 7 | floor-ook |
-| corner-left | Corner Lamp Left | 0x9E0C | 433925000 | 7 | 7 | floor-ook |
-| spiral | Spiral Lamp | 0x08C5 | 433925000 | 7 | 7 | floor-ook |
-| led-strip | LED Strip | 0xBE5C | 434025000 | 11 | 11 | strip-ook |
+| light-01 | Corner Right | 0x98CA | 433925000 | 7 | 7 | floor-ook |
+| light-02 | Corner Left | 0x9E0C | 433925000 | 7 | 7 | floor-ook |
+| light-03 | Spiral Lamp | 0x08C5 | 433925000 | 7 | 7 | floor-ook |
+| light-04 | LED Strip | 0xBE5C | 434025000 | 11 | 11 | strip-ook |
 
 All commands 24 bits, MSB first. Working convention: short/long HIGH duration encodes 0/1, respectively. The address is the first 16 bits, action the last 8, for the commands observed. Manufacturer protocol names and any wider packet structure are unknown.
 
@@ -69,7 +69,7 @@ OOK via CC1101 asynchronous direct TX; nominal output power setting 0 dBm. Floor
 - Floor lamps: six visible changes between min and max, both brightness and CCT; seven total levels. Strip: ten visible changes for each; eleven total levels. Counts verified on original remotes and Wavora.
 - Corner manual specifies three cycle presets 3000/4500/6000 K and night preset 3000 K at 30% brightness. Do not extrapolate exact Kelvin or output at every step or assume spiral's absolute values are identical.
 - Strip night mode blocks ordinary brightness adjustment until a temperature adjustment exits it (observed). Model this explicitly; do not silently change brightness or color. Restore a chosen normal CCT before adjusting brightness when necessary.
-- Strip software cycle in V2: 2700 -> 4000 -> 6500 K, next index resets to zero on manual warmer/cooler or night. Independent floor lamp native cycle can diverge. Replace independent global cycling with a coordinated target and tested per-device mapping.
+- Current strip software cycle: 2700 -> 4000 -> 6500 K; the next index resets to zero on manual warmer/cooler or night. Independent floor lamp native cycle can diverge. A global cycle does not synchronize starting states.
 - Lamps are open-loop. A successful transmission is not an acknowledgment. State is estimated or unknown; remote use, missed packets and restarts may cause divergence. Do not infer actual power from saved desired state.
 - Proposed normalized mapping: target index = round(p * (levels - 1)), p in [0,1]. Zero means minimum while powered on, not off. Brightness percentage is relative capability, not measured lumens. Temperature index is relative, not calibrated Kelvin.
 - Resync: user-approved operation; use repeated endpoint commands (test clamping), then a bounded sequence of steps; avoid altering unaffected power or CCT/brightness unless explicitly requested. Verify endpoint behavior on physical hardware before marking calibrated.
@@ -99,7 +99,7 @@ Preserve the actual saved sketches before making edits. The referenced historica
 
 - Frequency scanner: 433.5–434.5 MHz, 25 kHz step, 58 kHz RX bandwidth, 10 ms settle, 100 ms sampling each, sequential RSSI peak. Not a calibrated spectrum analyzer.
 - Manual pulse capture: OOK async RX, 135 kHz bandwidth, GPIO4 polling (no continuous interrupts), 'c' trigger, RSSI threshold -65 dBm, 10 s timeout, 100 ms window, max 600 pulses; use the frequency in the registry. Print H/L durations.
-- V2 controller serial inputs: device r/l/s/t/a (right/left/spiral/strip/all); actions 1/0/+/-/w/c/t/n (on/off/brighter/dimmer/warmer/cooler/cycle/night); m prints menu. 'tt' cycles strip; 'at' cycles all but does not synchronize starting states. Serial newline at 115200.
+- Current Wavora Serial input: device `1/2/3/4/a` (Light01–Light04 or all); actions `1/0/+/-/w/c/t/n` (on/off/brighter/dimmer/warmer/cooler/cycle/night); `m` prints the menu. `4t` cycles the strip; `at` cycles all but does not synchronize starting states. Use newline at 115200. Archived sketches retain their original syntax.
 - Serial Monitor previously froze with malformed output; power cycling, a bare ESP32 test and reassembly recovered it. Root cause unknown. Do not claim resolved.
 - Manual success reports establish hardware behavior, not a CI test or a comprehensive RF compliance assessment.
 

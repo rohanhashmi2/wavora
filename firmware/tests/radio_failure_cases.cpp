@@ -111,7 +111,7 @@ void report(const CommandResult& result) {
 void stripSend(CommandService& service, Action action, uint32_t word) {
   const unsigned int before = highs;
   expectSend();
-  const CommandResult result = service.execute(DeviceId::LedStrip, action);
+  const CommandResult result = service.execute(DeviceId::Light04, action);
   assert(result.status == CommandStatus::Sent && result.word == word);
   assert(result.radio.outcome == RadioOutcome::Sent && result.radio.available && result.radio.code == 0);
   assert(gpioMode == INPUT && gpioLevel == LOW && highs == before + 125);
@@ -143,9 +143,9 @@ void initFailure(const std::string& scenario) {
   const auto blocked = rf::begin();  // A second begin must not touch the faulted radio.
   assert(blocked.outcome == RadioOutcome::Unavailable && !blocked.available);
   assert(blocked.code == code && blocked.cleanupCode == cleanup);
-  serial("r1");
+  serial("11");
   serial("m");
-  serial("rz");
+  serial("1z");
   assert(gpioMode == INPUT && gpioLevel == LOW && highs == 0);
 }
 
@@ -165,7 +165,7 @@ void preEmissionFailure(const std::string& scenario) {
     expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, code}, {Call::Standby, 0}});
   }
   const Action action = scenario == "pre-frequency" ? Action::Warmer : Action::Cycle;
-  const auto result = service.execute(DeviceId::LedStrip, action);
+  const auto result = service.execute(DeviceId::Light04, action);
   assert(result.status == CommandStatus::RadioError);
   assert(result.radio.outcome == RadioOutcome::FailedBeforeEmission);
   assert(result.radio.code == code && result.radio.available && result.radio.cleanupCode == 0);
@@ -179,27 +179,27 @@ void uncertainCycle() {
   CommandService service;
   stripSend(service, Action::Cycle, 0xBE5C07);
   expectUncertain(0);
-  auto result = service.execute(DeviceId::LedStrip, Action::Cycle);
+  auto result = service.execute(DeviceId::Light04, Action::Cycle);
   assert(result.status == CommandStatus::RadioError && result.word == 0xBE5C09);
   assert(result.radio.outcome == RadioOutcome::Uncertain && result.radio.code == -30);
   assert(result.radio.available && gpioMode == INPUT && gpioLevel == LOW && highs == 250);
   expect({});
-  assert(service.execute(DeviceId::LedStrip, Action::Cycle).status == CommandStatus::CycleUnknown);
+  assert(service.execute(DeviceId::Light04, Action::Cycle).status == CommandStatus::CycleUnknown);
   service.executeAll(Action::Cycle, report);
   assert(reports.size() == 1 && reports[0].status == CommandStatus::CycleUnknown);
-  assert(reports[0].device->id == DeviceId::LedStrip && highs == 250);
+  assert(reports[0].device->id == DeviceId::Light04 && highs == 250);
 
   expect({{Call::Standby, 0}, {Call::Frequency, -21}, {Call::Standby, 0}});
-  result = service.execute(DeviceId::LedStrip, Action::Warmer);
+  result = service.execute(DeviceId::Light04, Action::Warmer);
   assert(result.radio.outcome == RadioOutcome::FailedBeforeEmission && highs == 250);
-  assert(service.execute(DeviceId::LedStrip, Action::Cycle).status == CommandStatus::CycleUnknown);
+  assert(service.execute(DeviceId::Light04, Action::Cycle).status == CommandStatus::CycleUnknown);
   stripSend(service, Action::Cooler, 0xBE5C05); // One explicit reset, no extra RF.
   stripSend(service, Action::Cycle, 0xBE5C07);
 
   expectUncertain(0);
-  result = service.execute(DeviceId::LedStrip, Action::Night);
+  result = service.execute(DeviceId::Light04, Action::Night);
   assert(result.radio.outcome == RadioOutcome::Uncertain && result.word == 0xBE5C12);
-  assert(service.execute(DeviceId::LedStrip, Action::Cycle).status == CommandStatus::CycleUnknown);
+  assert(service.execute(DeviceId::Light04, Action::Cycle).status == CommandStatus::CycleUnknown);
   stripSend(service, Action::Night, 0xBE5C12);
   stripSend(service, Action::Cycle, 0xBE5C07);
 }
@@ -210,7 +210,7 @@ void uncertainOrdinaryCommands() {
   for (const Action action : {Action::On, Action::Brighter}) {
     const unsigned int before = highs;
     expectUncertain(0);
-    const auto result = service.execute(DeviceId::LedStrip, action);
+    const auto result = service.execute(DeviceId::Light04, action);
     assert(result.status == CommandStatus::RadioError);
     assert(result.radio.outcome == RadioOutcome::Uncertain && result.radio.available);
     assert(gpioMode == INPUT && gpioLevel == LOW && highs == before + 125);
@@ -223,38 +223,38 @@ void uncertainOrdinaryCommands() {
 void cleanupFault(bool emitted) {
   CommandService service;
   expectSend();
-  assert(service.execute(DeviceId::Spiral, Action::Off).status == CommandStatus::Sent);
-  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
+  assert(service.execute(DeviceId::Light03, Action::Off).status == CommandStatus::Sent);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::Off);
   const unsigned int before = highs;
   if (emitted) {
     expectUncertain(-90);
   } else {
     expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, -22}, {Call::Standby, -90}});
   }
-  const auto result = service.execute(DeviceId::CornerRight, Action::On);
+  const auto result = service.execute(DeviceId::Light01, Action::On);
   const int code = emitted ? -30 : -22;
   assert(result.status == CommandStatus::RadioError);
   assert(result.radio.outcome == (emitted ? RadioOutcome::Uncertain : RadioOutcome::FailedBeforeEmission));
   assert(!result.radio.available && result.radio.code == code && result.radio.cleanupCode == -90);
   assert(gpioMode == (emitted ? OUTPUT : INPUT) && gpioLevel == LOW);
   expect({});
-  const auto blocked = service.execute(DeviceId::Spiral, Action::On);
+  const auto blocked = service.execute(DeviceId::Light03, Action::On);
   assert(blocked.status == CommandStatus::RadioError && blocked.radio.outcome == RadioOutcome::Unavailable);
   assert(blocked.radio.code == code && blocked.radio.cleanupCode == -90);
-  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::Off);
   service.executeAll(Action::On, report);
   assert(reports.size() == 1 && reports[0].radio.outcome == RadioOutcome::Unavailable);
   assert(rf::begin().outcome == RadioOutcome::Unavailable);
   serial("m");
-  serial("t1");
+  serial("41");
   assert(highs == before + (emitted ? 120u : 0u));
 }
 
 void groupFailure(bool uncertain) {
   CommandService service;
   expectSend();
-  assert(service.execute(DeviceId::CornerLeft, Action::Off).status == CommandStatus::Sent);
-  assert(service.estimatedState(DeviceId::CornerLeft)->power == EstimatedPower::Off);
+  assert(service.execute(DeviceId::Light02, Action::Off).status == CommandStatus::Sent);
+  assert(service.estimatedState(DeviceId::Light02)->power == EstimatedPower::Off);
   const unsigned int before = highs;
   if (uncertain) {
     expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, 0}, {Call::Standby, 0},
@@ -267,17 +267,17 @@ void groupFailure(bool uncertain) {
   service.executeAll(Action::On, report);
   expect({});
   assert(reports.size() == 2 && highs == before + (uncertain ? 240u : 120u));
-  assert(reports[0].status == CommandStatus::Sent && reports[0].device->id == DeviceId::CornerRight);
-  assert(reports[1].status == CommandStatus::RadioError && reports[1].device->id == DeviceId::CornerLeft);
+  assert(reports[0].status == CommandStatus::Sent && reports[0].device->id == DeviceId::Light01);
+  assert(reports[1].status == CommandStatus::RadioError && reports[1].device->id == DeviceId::Light02);
   assert(reports[1].radio.outcome ==
          (uncertain ? RadioOutcome::Uncertain : RadioOutcome::FailedBeforeEmission));
   assert(reports[1].radio.available && reports[1].radio.code == (uncertain ? -30 : -21));
   assert(gpioMode == INPUT && gpioLevel == LOW);
-  assert(service.estimatedState(DeviceId::CornerRight)->power == EstimatedPower::On);
-  assert(service.estimatedState(DeviceId::CornerLeft)->power ==
+  assert(service.estimatedState(DeviceId::Light01)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::Light02)->power ==
          (uncertain ? EstimatedPower::Unknown : EstimatedPower::Off));
-  assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Unknown);
-  assert(service.estimatedState(DeviceId::LedStrip)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::Unknown);
+  assert(service.estimatedState(DeviceId::Light04)->power == EstimatedPower::Unknown);
   stripSend(service, Action::Cycle, 0xBE5C07);
 }
 
@@ -305,7 +305,7 @@ void validation() {
   expect({});
   for (const Action action : {Action::Count, static_cast<Action>(255)}) {
     assert(std::string(actionName(action)) == "Unknown action");
-    assert(service.execute(DeviceId::LedStrip, action).status == CommandStatus::InvalidAction);
+    assert(service.execute(DeviceId::Light04, action).status == CommandStatus::InvalidAction);
     const size_t reportCount = reports.size();
     service.executeAll(action, report);
     assert(reports.size() == reportCount + 1);
@@ -327,18 +327,18 @@ void validation() {
 
 void serialRecovery() {
   expectUncertain(0);
-  serial("tt");
+  serial("4t");
   expect({});
-  serial("tt");
+  serial("4t");
   serial("m");
   expectSend();
-  serial("tw");
+  serial("4w");
   expectSend();
-  serial("tt");
+  serial("4t");
   expect({{Call::Standby, 0}, {Call::Frequency, 0}, {Call::DirectTx, -22}, {Call::Standby, 0}});
-  serial("r1");
+  serial("11");
   expectSend();
-  serial("r1");
+  serial("11");
 }
 
 void serialLines() {
@@ -351,21 +351,21 @@ void serialLines() {
   expect({});
   serial("");
   serial(" \t\r");
-  serial("r");
-  serial("r11");
-  serial("rz");
+  serial("1");
+  serial("111");
+  serial("1z");
   serial("x1");
-  Serial.input = std::string("r1\0\n", 4) + "r\xFF\nr\t1\n";
+  Serial.input = std::string("11\0\n", 4) + "1\xFF\n1\t1\n";
   loop();
-  assert(Serial.input == "r\xFF\nr\t1\n");
+  assert(Serial.input == "1\xFF\n1\t1\n");
   loop();
-  assert(Serial.input == "r\t1\n");
+  assert(Serial.input == "1\t1\n");
   loop();
   assert(Serial.input.empty() && highs == 0);
 
-  Serial.input = "\t M \r\n R+\t\n a0\r\n";
+  Serial.input = "\t M \r\n 1+\t\n a0\r\n";
   loop();
-  assert(Serial.input == " R+\t\n a0\r\n" && highs == 0);
+  assert(Serial.input == " 1+\t\n a0\r\n" && highs == 0);
   expectSend();
   loop();
   assert(Serial.input == " a0\r\n" && highs == 120);
@@ -379,7 +379,7 @@ void serialLines() {
 
 void serialFragments() {
   expect({});
-  Serial.input = "  L";
+  Serial.input = "  2";
   loop();
   assert(Serial.input.empty());
   Serial.input = "1\r";
@@ -388,10 +388,10 @@ void serialFragments() {
   // Idle for more than the old default Stream timeout, with no LF yet.
   for (int i = 0; i < 110; ++i) loop();
   assert(highs == 0);
-  Serial.input = "\nr";
+  Serial.input = "\n1";
   expectSend();
   loop();
-  assert(Serial.input == "r" && highs == 120);
+  assert(Serial.input == "1" && highs == 120);
   expect({});
   loop();
   assert(Serial.input.empty() && highs == 120);
@@ -403,7 +403,7 @@ void serialFragments() {
 void serialOverflow() {
   expect({});
   // 32 pre-LF bytes is legal; here the CR takes the final slot.
-  Serial.input = std::string(29, ' ') + "r1\r\n";
+  Serial.input = std::string(29, ' ') + "11\r\n";
   loop();
   assert(Serial.input.size() == 17);
   loop();
@@ -414,7 +414,7 @@ void serialOverflow() {
 
   // Exactly one byte too long, with a suffix that looks like a valid command.
   expect({});
-  Serial.input = std::string(31, ' ') + "r1";
+  Serial.input = std::string(31, ' ') + "11";
   loop();
   assert(Serial.input.size() == 17 && highs == 120);
   loop();
@@ -422,9 +422,9 @@ void serialOverflow() {
   loop();
   assert(Serial.input.empty() && highs == 120);
   std::puts("overflow pending LF");
-  Serial.input = "\nl1\n";
+  Serial.input = "\n21\n";
   loop();
-  assert(Serial.input == "l1\n" && highs == 120);
+  assert(Serial.input == "21\n" && highs == 120);
   expectSend();
   loop();
   assert(Serial.input.empty() && highs == 240);
@@ -434,11 +434,11 @@ void serialFaulted() {
   expect({{Call::Begin, -10}});
   boot();
   expect({});
-  Serial.input = " r1\r\n M \n t1\n";
+  Serial.input = " 11\r\n M \n 41\n";
   loop();
-  assert(Serial.input == " M \n t1\n");
+  assert(Serial.input == " M \n 41\n");
   loop();
-  assert(Serial.input == " t1\n");
+  assert(Serial.input == " 41\n");
   loop();
   assert(Serial.input.empty() && highs == 0);
   serial("jobs");
@@ -470,8 +470,8 @@ void checkFullCalibration(CommandService& service, DeviceId id, unsigned int ste
 
 void calibration() {
   CommandService service;
-  const DeviceId floor = DeviceId::CornerRight;
-  const DeviceId strip = DeviceId::LedStrip;
+  const DeviceId floor = DeviceId::Light01;
+  const DeviceId strip = DeviceId::Light04;
   expect({});
   assert(service.calibrate(floor, CalibrationKind::Full).refusal == PlanStatus::DeviceNotEstimatedOn);
   assert(service.calibrate(static_cast<DeviceId>(255), CalibrationKind::Full).status == ExecutionStatus::UnknownDevice);
@@ -505,7 +505,7 @@ void calibration() {
 }
 
 void calibrationFailures() {
-  const DeviceId id = DeviceId::CornerRight;
+  const DeviceId id = DeviceId::Light01;
   // Fail during entry, during temperature, and during brightness.
   for (const unsigned int sent : {0u, 2u, 8u}) {
     CommandService service;
@@ -537,7 +537,7 @@ void calibrationFailures() {
 
 void targetExecution() {
   CommandService service;
-  const DeviceId id = DeviceId::CornerRight;
+  const DeviceId id = DeviceId::Light01;
   const auto brightness = LightingDimension::Brightness;
   const auto temperature = LightingDimension::Temperature;
   powerOn(service, id);
@@ -586,46 +586,85 @@ void targetExecution() {
 
 void serialLighting() {
   expect({});
-  for (const char* invalid : {"r11", "state a", "cal a", "cal r t", "state r x", "set r b 101",
-                              "set r b -1", "set r b +1", "set r b 1.0", "set r b 1000",
-                              "set r b 1 x", "set rr b 1", "set r x 1", "set r b"}) {
+  for (const char* invalid : {"111", "state a", "cal a", "cal 1 t", "state 1 x", "set 1 b 101",
+                              "set 1 b -1", "set 1 b +1", "set 1 b 1.0", "set 1 b 1000",
+                              "set 1 b 1 x", "set 11 b 1", "set 1 x 1", "set 1 b"}) {
     serial(invalid);
   }
-  Serial.input = std::string(33, ' ') + "set r b 50\n";
+  Serial.input = std::string(33, ' ') + "set 1 b 50\n";
   for (int i = 0; i < 3; ++i) loop();
   assert(Serial.input.empty() && words.empty());
   Serial.input = " StA";
   loop();
   assert(Serial.input.empty());
-  serial("Te R\r");
-  serial("cal r");
+  serial("Te 1\r");
+  serial("cal 1");
   expectSend();
-  serial("r1");
+  serial("11");
   expect({});
-  serial("cal r b");
+  serial("cal 1 b");
   expectSequence(13);
-  serial(" cal  r ");
+  serial(" cal  1 ");
   expect({});
-  serial("set r b +50");
-  serial("set r b 50 x");
+  serial("set 1 b +50");
+  serial("set 1 b 50 x");
   expectSequence(3);
-  serial("set r b 50");
+  serial("set 1 b 50");
   expectSequence(0, RadioOutcome::FailedBeforeEmission);
-  serial("set r t 100");
+  serial("set 1 t 100");
   expectSequence(6);
-  serial("set r t 100");
+  serial("set 1 t 100");
   expect({});
-  serial("set r b 50");
+  serial("set 1 b 50");
   expectSequence(6);
-  serial("cal r b");
+  serial("cal 1 b");
   expect({});
-  serial("state r");
+  serial("state 1");
   expectSend();
-  serial("r0");
+  serial("10");
+}
+
+void serialNumericRejections() {
+  expect({});
+  auto submit = [](const std::string& line) {
+    Serial.input = line + '\n';
+    for (int i = 0; i < 3 && !Serial.input.empty(); ++i) loop();
+    assert(Serial.input.empty() && words.empty() && highs == 0);
+  };
+  for (const char key : std::string("rlstRLST")) {
+    for (const char action : std::string("10+-wctn")) submit(std::string{key, action});
+    for (const char* prefix : {"state ", "cal ", "set a b 50 ", "temp neutral "}) {
+      submit(std::string(prefix) + key);
+    }
+    submit(std::string("cal ") + key + " b");
+    submit(std::string("set ") + key + " b 50");
+  }
+  for (const char* input : {"01", "51", "12", "111", "1 1", "state 12", "cal 12 b",
+                            "set 12 b 1", "set a b 12 33", "set a b 12 3 4",
+                            "set a b 12 10", "set 1 b 12 34", "temp 12", "temp neutral 03",
+                            "temp neutral 3t", "set a b 50 1r"}) submit(input);
+
+  auto parse = [](const char* input) {
+    SerialLineParser parser;
+    for (; *input; ++input) assert(parser.push(*input).kind == SerialLineKind::Pending);
+    return parser.push('\n');
+  };
+  const auto compact = parse("11");
+  assert(compact.kind == SerialLineKind::Command && compact.device == '1' && compact.action == '1');
+  const auto all = parse("set a b 12");
+  assert(all.kind == SerialLineKind::SetBrightness && all.percent == 12 && all.selection == DeviceSelection::all());
+  const auto selected = parse("set a b 12 43");
+  assert(selected.kind == SerialLineKind::SetBrightness && selected.percent == 12 &&
+         selected.selection.contains(DeviceId::Light03) && selected.selection.contains(DeviceId::Light04) &&
+         !selected.selection.contains(DeviceId::Light01) && !selected.selection.contains(DeviceId::Light02));
+
+  expectSend();
+  serial("11");  // First accepted request after the invalid inputs.
+  assert(words.size() == 1 && words[0] == 0x98CA41);
 }
 
 void prepareBatchDevice(CommandService& service, DeviceId id) {
-  const bool strip = id == DeviceId::LedStrip;
+  const bool strip = id == DeviceId::Light04;
   const uint32_t address = static_cast<uint32_t>(findDeviceById(id)->address) << 8;
   powerOn(service, id);
   checkFullCalibration(service, id, strip ? 10 : 6, address | (strip ? 0x04 : 0x5E),
@@ -658,24 +697,24 @@ void batchTargets() {
   assert(words.size() == first && lightingDelays == gaps + 27);
 
   DeviceSelection selected;
-  assert(selected.add(DeviceId::LedStrip) && selected.add(DeviceId::CornerLeft));
-  assert(!selected.add(DeviceId::CornerLeft) && !selected.add(static_cast<DeviceId>(255)));
+  assert(selected.add(DeviceId::Light04) && selected.add(DeviceId::Light02));
+  assert(!selected.add(DeviceId::Light02) && !selected.add(static_cast<DeviceId>(255)));
   gaps = lightingDelays;
   expectSequence(13);
   result = service.executeSelectedTargets(selected, LightingDimension::Temperature, 80);
   expect({});
   assert(result.status == BatchStatus::Completed && result.count == 2);
-  assert(result.devices[0].id == DeviceId::CornerLeft && result.devices[0].target.sentCount == 5);
-  assert(result.devices[1].id == DeviceId::LedStrip && result.devices[1].target.sentCount == 8);
+  assert(result.devices[0].id == DeviceId::Light02 && result.devices[0].target.sentCount == 5);
+  assert(result.devices[1].id == DeviceId::Light04 && result.devices[1].target.sentCount == 8);
   for (int i = 0; i < 5; ++i) assert(words.at(first++) == 0x9E0C77);
   for (int i = 0; i < 8; ++i) assert(words.at(first++) == 0xBE5C05);
   assert(words.size() == first && lightingDelays == gaps + 12);
-  assert(service.estimatedState(DeviceId::CornerLeft)->temperature == 5);
-  assert(service.estimatedState(DeviceId::LedStrip)->temperature == 8);
-  assert(service.estimatedState(DeviceId::CornerRight)->temperature == 0);
-  assert(service.estimatedState(DeviceId::Spiral)->temperature == 0);
-  assert(service.estimatedState(DeviceId::CornerRight)->brightness == 6);
-  assert(service.estimatedState(DeviceId::Spiral)->brightness == 6);
+  assert(service.estimatedState(DeviceId::Light02)->temperature == 5);
+  assert(service.estimatedState(DeviceId::Light04)->temperature == 8);
+  assert(service.estimatedState(DeviceId::Light01)->temperature == 0);
+  assert(service.estimatedState(DeviceId::Light03)->temperature == 0);
+  assert(service.estimatedState(DeviceId::Light01)->brightness == 6);
+  assert(service.estimatedState(DeviceId::Light03)->brightness == 6);
 }
 
 void batchPreflight() {
@@ -683,7 +722,7 @@ void batchPreflight() {
   const auto all = DeviceSelection::all();
   const auto brightness = LightingDimension::Brightness;
   expectSend();
-  assert(service.execute(DeviceId::CornerLeft, Action::Off).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::Light02, Action::Off).status == CommandStatus::Sent);
   expect({});
   auto result = service.executeSelectedTargets(all, brightness, 50);
   assert(result.status == BatchStatus::NoEligibleDevices && result.count == 4);
@@ -693,11 +732,11 @@ void batchPreflight() {
   assert(service.executeSelectedTargets(all, static_cast<LightingDimension>(255), 50).status == BatchStatus::InvalidRequest);
   assert(service.executeSelectedTargets({}, brightness, 50).status == BatchStatus::InvalidRequest);
 
-  prepareBatchDevice(service, DeviceId::CornerRight);
-  powerOn(service, DeviceId::Spiral);
-  powerOn(service, DeviceId::LedStrip);
+  prepareBatchDevice(service, DeviceId::Light01);
+  powerOn(service, DeviceId::Light03);
+  powerOn(service, DeviceId::Light04);
   expectSend();
-  assert(service.execute(DeviceId::LedStrip, Action::Warmer).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::Light04, Action::Warmer).status == CommandStatus::Sent);
   expect({});
   const auto beforeWords = words.size();
   const auto beforeDelays = lightingDelays;
@@ -710,7 +749,7 @@ void batchPreflight() {
   assert(result.devices[3].status == BatchDeviceStatus::Rejected);
   assert(result.devices[3].target.refusal == PlanStatus::UnknownCurrentLevel);
   assert(words.size() == beforeWords && lightingDelays == beforeDelays);
-  assert(service.estimatedState(DeviceId::CornerRight)->brightness == 0);
+  assert(service.estimatedState(DeviceId::Light01)->brightness == 0);
 }
 
 void batchInterrupted() {
@@ -730,10 +769,10 @@ void batchInterrupted() {
     assert(result.devices[3].status == BatchDeviceStatus::NotAttempted);
     const bool uncertain = failure == RadioOutcome::Uncertain;
     assert(words.size() == first + (uncertain ? 5 : 4) && lightingDelays == gaps + 4);
-    assert(service.estimatedState(DeviceId::CornerRight)->brightness == 3);
-    assert(service.estimatedState(DeviceId::CornerLeft)->brightness == (uncertain ? kUnknownNativeLevel : 1));
-    assert(service.estimatedState(DeviceId::Spiral)->brightness == 0);
-    assert(service.estimatedState(DeviceId::LedStrip)->brightness == 0);
+    assert(service.estimatedState(DeviceId::Light01)->brightness == 3);
+    assert(service.estimatedState(DeviceId::Light02)->brightness == (uncertain ? kUnknownNativeLevel : 1));
+    assert(service.estimatedState(DeviceId::Light03)->brightness == 0);
+    assert(service.estimatedState(DeviceId::Light04)->brightness == 0);
   }
 }
 
@@ -744,24 +783,24 @@ void serialBatch() {
     assert(Serial.input.empty());
   };
   expect({});
-  for (const char* invalid : {"set a b 50 rR", "set a b 50 a", "set a b 50 rltsr", "set a b 50 r l",
-                              "set a b 50 rl ?", "set r b 50 rl", "set a b -1 rl", "set a t 101",
-                              "set a b 50 r/", "set a b 50 s\tt"}) submit(invalid);
-  submit(std::string(20, ' ') + "set a b 50 rl");  // 33 bytes before LF.
+  for (const char* invalid : {"set a b 50 11", "set a b 50 a", "set a b 50 12431", "set a b 50 1 2",
+                              "set a b 50 12 ?", "set 1 b 50 12", "set a b -1 12", "set a t 101",
+                              "set a b 50 1/", "set a b 50 3\t4"}) submit(invalid);
+  submit(std::string(20, ' ') + "set a b 50 12");  // 33 bytes before LF.
   assert(words.empty());
   serial("set a b 50");
   expectSend();
-  serial("r1");
+  serial("11");
   expectSend();
-  serial("l0");
+  serial("20");
   expectSequence(13);
-  serial("cal r");
+  serial("cal 1");
   expect({});
-  submit(std::string(20, ' ') + "set a b 0 rl");  // Exactly 32 bytes before LF.
+  submit(std::string(20, ' ') + "set a b 0 12");  // Exactly 32 bytes before LF.
   expectSequence(3);
-  serial(" SeT A B 50 LR\r");
+  serial(" SeT A B 50 21\r");
   expectSequence(5);
-  serial("set a t 80 rlt");
+  serial("set a t 80 124");
   expect({});
   serial("set a t 80");
   serial("set a b 50");
@@ -807,15 +846,14 @@ void checkStartupScene(const SceneFixture& fixture, TemperaturePreference prefer
       expectedWords.push_back(base | (strip ? 0x01 : 0x41));
       expectedWords.push_back(base | (strip ? 0x04 : 0x5E));
       expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x04 : 0x82));
-      if (preference == TemperaturePreference::Cool) {
-        expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x05 : 0x77));
-      }
+      const auto temperatureSteps = steps * static_cast<uint8_t>(preference) / 100;
+      expectedWords.insert(expectedWords.end(), temperatureSteps, base | (strip ? 0x05 : 0x77));
       expectedWords.insert(expectedWords.end(), steps, base | (strip ? 0x0F : 0x3C));
       expectedWords.insert(expectedWords.end(), fixture.levels[i], base | (strip ? 0x0D : 0x2F));
     }
     counts[i] = expectedWords.size() - first;
   }
-  if (preference == TemperaturePreference::Cool) assert(expectedWords.size() == 112);
+  if (preference == TemperaturePreference::Cool && fixture.id == SceneId::Hangout) assert(expectedWords.size() == 112);
   if (preference == TemperaturePreference::Warm && fixture.id == SceneId::Hangout) assert(expectedWords.size() == 84);
   const auto first = words.size();
   const auto delays = lightingDelays;
@@ -836,7 +874,7 @@ void checkStartupScene(const SceneFixture& fixture, TemperaturePreference prefer
     } else {
       assert(estimate.power == EstimatedPower::On && estimate.mode == EstimatedMode::Normal);
       assert(estimate.brightness == fixture.levels[i]);
-      assert(estimate.temperature == (preference == TemperaturePreference::Warm ? 0 : i == 3 ? 10 : 6));
+      assert(estimate.temperature == (i == 3 ? 10 : 6) * static_cast<uint8_t>(preference) / 100);
     }
   }
   const auto repeat = service.activateScene(fixture.id, preference);
@@ -867,8 +905,9 @@ void sceneDefinitions() {
     const auto line = parser.push('\n');
     assert(line.kind == SerialLineKind::Scene && line.scene == fixture.id);
     checkStartupScene(fixture, TemperaturePreference::Warm);
+    checkStartupScene(fixture, TemperaturePreference::Neutral);
+    checkStartupScene(fixture, TemperaturePreference::Cool);
   }
-  checkStartupScene(kSceneFixtures[3], TemperaturePreference::Cool);
 }
 
 void sceneReuse() {
@@ -883,26 +922,26 @@ void sceneReuse() {
   for (size_t i = 0; i < 3; ++i) assert(neutral.devices[i].status == SceneDeviceStatus::Skipped);
   assert(words.size() == first + 20);
   for (size_t i = 0; i < 20; ++i) assert(words[first + i] == (i < 5 ? 0xBE5C05 : i < 15 ? 0xBE5C0F : 0xBE5C0D));
-  assert(service.estimatedState(DeviceId::LedStrip)->temperature == 5);
-  assert(service.estimatedState(DeviceId::LedStrip)->brightness == 5);
+  assert(service.estimatedState(DeviceId::Light04)->temperature == 5);
+  assert(service.estimatedState(DeviceId::Light04)->brightness == 5);
   expectSend();
-  assert(service.execute(DeviceId::LedStrip, Action::Brighter).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::Light04, Action::Brighter).status == CommandStatus::Sent);
   expectSequence(1);
   assert(service.activateScene(SceneId::Movie, TemperaturePreference::Neutral).devices[3].execution.sentCount == 1);
   expect({});
-  assert(words.back() == 0xBE5C0F && service.estimatedState(DeviceId::LedStrip)->brightness == 5);
+  assert(words.back() == 0xBE5C0F && service.estimatedState(DeviceId::Light04)->brightness == 5);
 
   // Both corners come on for Late Night, then go their separate ways.
   expectSequence(33);
   assert(service.activateScene(SceneId::LateNight).status == SceneStatus::Completed);
   expectSequence(2);
-  assert(service.execute(DeviceId::CornerRight, Action::Off).status == CommandStatus::Sent);
-  assert(service.execute(DeviceId::CornerLeft, Action::Brighter).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::Light01, Action::Off).status == CommandStatus::Sent);
+  assert(service.execute(DeviceId::Light02, Action::Brighter).status == CommandStatus::Sent);
   expect({});
   assert(words[words.size() - 2] == 0x98CA1A && words.back() == 0x9E0C2F);
-  assert(service.estimatedState(DeviceId::CornerRight)->power == EstimatedPower::Off);
-  assert(service.estimatedState(DeviceId::CornerLeft)->power == EstimatedPower::On);
-  assert(service.estimatedState(DeviceId::CornerLeft)->brightness == 3);
+  assert(service.estimatedState(DeviceId::Light01)->power == EstimatedPower::Off);
+  assert(service.estimatedState(DeviceId::Light02)->power == EstimatedPower::On);
+  assert(service.estimatedState(DeviceId::Light02)->brightness == 3);
 }
 
 void sceneInterruption() {
@@ -924,12 +963,12 @@ void sceneInterruption() {
     assert(result.devices[3].status == SceneDeviceStatus::NotAttempted);
     const bool uncertain = failure == RadioOutcome::Uncertain;
     assert(words.size() == first + (uncertain ? 28 : 27) && lightingDelays == gaps + 27);
-    assert(service.estimatedState(DeviceId::CornerRight)->brightness == 6);
-    assert(service.estimatedState(DeviceId::CornerLeft)->temperature == kUnknownNativeLevel);
-    assert(service.estimatedState(DeviceId::CornerLeft)->power ==
+    assert(service.estimatedState(DeviceId::Light01)->brightness == 6);
+    assert(service.estimatedState(DeviceId::Light02)->temperature == kUnknownNativeLevel);
+    assert(service.estimatedState(DeviceId::Light02)->power ==
            (uncertain ? EstimatedPower::Unknown : EstimatedPower::On));
-    assert(service.estimatedState(DeviceId::Spiral)->power == EstimatedPower::Off);
-    const auto& strip = *service.estimatedState(DeviceId::LedStrip);
+    assert(service.estimatedState(DeviceId::Light03)->power == EstimatedPower::Off);
+    const auto& strip = *service.estimatedState(DeviceId::Light04);
     assert(strip.power == EstimatedPower::On && strip.temperature == 0 && strip.brightness == 5);
   }
 }
@@ -956,7 +995,7 @@ void serialScenes() {
   expectSequence(0, RadioOutcome::Uncertain);
   serial("scene cozy");
   expect({});
-  serial("state r");
+  serial("state 1");
 }
 
 DeviceSelection only(DeviceId id) {
@@ -970,7 +1009,7 @@ void temperatureLevels() {
     CommandService service;
     const auto id = device.id;
     const auto selection = only(id);
-    const bool strip = id == DeviceId::LedStrip;
+    const bool strip = id == DeviceId::Light04;
     const unsigned int span = strip ? 10 : 6;
     const uint32_t base = static_cast<uint32_t>(device.address) << 8;
     prepareBatchDevice(service, id);
@@ -1010,10 +1049,10 @@ void temperatureLevels() {
 void temperatureSelection() {
   CommandService service;
   const auto all = DeviceSelection::all();
-  const auto right = DeviceId::CornerRight;
-  const auto left = DeviceId::CornerLeft;
-  const auto spiral = DeviceId::Spiral;
-  const auto strip = DeviceId::LedStrip;
+  const auto right = DeviceId::Light01;
+  const auto left = DeviceId::Light02;
+  const auto spiral = DeviceId::Light03;
+  const auto strip = DeviceId::Light04;
   const auto neutral = TemperaturePreference::Neutral;
   const auto cool = TemperaturePreference::Cool;
   assert(service.temperaturePreference() == TemperaturePreference::Warm);
@@ -1068,10 +1107,10 @@ void temperatureSelection() {
 
 void temperaturePreflight() {
   CommandService service;
-  const auto right = DeviceId::CornerRight;
-  const auto left = DeviceId::CornerLeft;
-  const auto spiral = DeviceId::Spiral;
-  const auto strip = DeviceId::LedStrip;
+  const auto right = DeviceId::Light01;
+  const auto left = DeviceId::Light02;
+  const auto spiral = DeviceId::Light03;
+  const auto strip = DeviceId::Light04;
   prepareBatchDevice(service, right);
   prepareBatchDevice(service, left);
   powerOn(service, spiral);
@@ -1100,7 +1139,7 @@ void temperatureInterruption() {
     for (const auto outcome : {RadioOutcome::FailedBeforeEmission, RadioOutcome::Uncertain}) {
       CommandService service;
       const auto all = DeviceSelection::all();
-      const auto left = DeviceId::CornerLeft;
+      const auto left = DeviceId::Light02;
       assert(service.setTemperaturePreference(TemperaturePreference::Neutral, all).status == BatchStatus::NoEligibleDevices);
       for (const auto& device : kDevices) prepareBatchDevice(service, device.id);
       expectSequence(3);
@@ -1123,13 +1162,13 @@ void temperatureInterruption() {
       const bool uncertain = outcome == RadioOutcome::Uncertain;
       assert(words.size() == first + 12 + leftSent + (uncertain ? 1 : 0) && lightingDelays == gaps + 12 + leftSent);
       assert(service.temperaturePreference() == TemperaturePreference::Neutral);
-      const auto& rightState = *service.estimatedState(DeviceId::CornerRight);
+      const auto& rightState = *service.estimatedState(DeviceId::Light01);
       assert(rightState.temperature == 6 && rightState.brightness == 0 && rightState.power == EstimatedPower::On);
       const auto& state = *service.estimatedState(left);
       assert(state.temperature == (uncertain ? kUnknownNativeLevel : leftSent == 2 ? 2 : 6));
       assert(state.brightness == (uncertain || leftSent != 13 ? kUnknownNativeLevel : 1));
       assert(state.power == (uncertain ? EstimatedPower::Unknown : EstimatedPower::On));
-      for (const auto id : {DeviceId::Spiral, DeviceId::LedStrip}) {
+      for (const auto id : {DeviceId::Light03, DeviceId::Light04}) {
         const auto& later = *service.estimatedState(id);
         assert(later.power == EstimatedPower::On && later.temperature == 0 && later.brightness == 0);
       }
@@ -1141,7 +1180,7 @@ void temperatureMaximum() {
   CommandService service;
   for (const auto& device : kDevices) {
     prepareBatchDevice(service, device.id);
-    expectSequence(device.id == DeviceId::LedStrip ? 10 : 6);
+    expectSequence(device.id == DeviceId::Light04 ? 10 : 6);
     assert(service.executeTarget(device.id, LightingDimension::Brightness, 100).status == ExecutionStatus::Completed);
   }
   const auto first = words.size();
@@ -1152,7 +1191,7 @@ void temperatureMaximum() {
   assert(batch.status == BatchStatus::Completed && batch.count == 4);
   assert(words.size() == first + 84 && lightingDelays == gaps + 83);
   for (const auto& item : batch.devices) {
-    const int span = item.id == DeviceId::LedStrip ? 10 : 6;
+    const int span = item.id == DeviceId::Light04 ? 10 : 6;
     assert(item.status == BatchDeviceStatus::Completed && item.target.sentCount == 3 * span);
     assert(service.estimatedState(item.id)->brightness == span && service.estimatedState(item.id)->temperature == span);
   }
@@ -1167,23 +1206,23 @@ void serialTemperature() {
   expect({});
   serial("temp");
   submit(std::string(28, ' ') + "temp");  // Exactly 32 bytes before LF.
-  for (const auto* invalid : {"temp 50", "temp r", "temp warm a", "temp neutral rr", "temp cool rLr",
-                              "temp cool r l", "temp warm l x", "temp cool rlstx", "temp\tcool"}) submit(invalid);
-  submit(std::string(20, ' ') + "temp neutral rl");  // Over the 32-byte input bound.
+  for (const auto* invalid : {"temp 50", "temp 1", "temp warm a", "temp neutral 11", "temp cool 121",
+                              "temp cool 1 2", "temp warm 2 x", "temp cool 1234x", "temp\tcool"}) submit(invalid);
+  submit(std::string(20, ' ') + "temp neutral 12");  // Over the 32-byte input bound.
   assert(words.empty());
   submit(" TeMp   NeUtRaL \r");
   expectSequence(35);
   serial("scene movie");  // From unknown: three OFF sends, strip reaches Neutral at brightness 50%.
   expect({});
-  serial("state t");
-  serial("temp cool rl");  // Both corners estimated off; setting applies to later scenes only.
-  serial("state t");
+  serial("state 4");
+  serial("temp cool 12");  // Both corners estimated off; setting applies to later scenes only.
+  serial("state 4");
   expectSequence(20);
-  serial("temp warm t");
+  serial("temp warm 4");
   expectSequence(0, RadioOutcome::FailedBeforeEmission);
   serial("temp cool");
   expectSend();
-  serial("tc");  // Direct temperature change leaves brightness unknown.
+  serial("4c");  // Direct temperature change leaves brightness unknown.
   expect({});
   serial("temp cool");
   serial("temp");
@@ -1209,7 +1248,7 @@ void serialNetDisabled() {
   loop();
   assert(Serial.input.empty() && words.empty());
   expectSend();
-  serial("r1");
+  serial("11");
 #ifdef WAVORA_TEST_WIFI_INCOMPLETE
   assert(WiFi.starts == 0 && WiFi.stops == 0 && WiFi.STA.connectCalls == 0);
   assert(MDNS.begins == 0 && MDNS.ends == 0);
@@ -1237,15 +1276,15 @@ void serialNetConnected() {
 
   expectSend();
   duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
-  rawSerial("r1");
+  rawSerial("11");
   mock_rtos::task().pump();
   assert(words.empty());
   rawSerial("net");
   rawSerial("jobs");
-  rawSerial("state r");
+  rawSerial("state 1");
   rawSerial("temp");
   mock_rtos::task().pump();
-  rawSerial("state r");  // Drain completion and see the newly published snapshot.
+  rawSerial("state 1");  // Drain completion and see the newly published snapshot.
   assert(words.size() == 1 && WiFi.STA.connectCalls == 1 && WiFi.stops == 0);
   assert(MDNS.begins == 0 && MDNS.ends == 0);
 
@@ -1266,7 +1305,7 @@ void serialNetConnected() {
   mockMillis = 1999;
   expectSend();
   duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
-  rawSerial("l1");
+  rawSerial("21");
   mock_rtos::task().pump();
   rawSerial("net");
   assert(WiFi.starts == 1 && words.size() == 1);
@@ -1284,11 +1323,11 @@ void serialNetConnected() {
   provideIpv4();
   rawSerial("net");
   rawSerial("jobs");
-  rawSerial("state r");
+  rawSerial("state 1");
   assert(WiFi.ipReads == 8 && words.size() == 1);
   assert(MDNS.begins == 2 && MDNS.ends == 1 && MDNS.initialized);
   mock_rtos::task().pump();
-  rawSerial("state l");
+  rawSerial("state 2");
   assert((words == std::vector<uint32_t>{0x98CA41, 0x9E0C41}));
 }
 
@@ -1311,7 +1350,7 @@ void serialNetTimeout(bool stationNeverReady) {
   assert(MDNS.begins == 0 && MDNS.ends == 0);
   assert(WiFi.STA.connectCalls == (stationNeverReady ? 0u : 1u));
   expectSend();
-  serial("r1");
+  serial("11");
   mockMillis = first + uint32_t{16999};
   rawSerial("net");
   assert(WiFi.starts == 1);
@@ -1337,7 +1376,7 @@ void serialNetFailed(const std::string& scenario) {
   assert(WiFi.STA.connectCalls == (WiFi.startOk ? 1u : 0u));
   assert(MDNS.begins == 0 && MDNS.ends == 0);
   expectSend();
-  serial("r1");
+  serial("11");
 }
 
 void serialNetBackoff() {
@@ -1385,7 +1424,7 @@ void serialNetShutdownFailed() {
   rawSerial("net");
   assert(WiFi.starts == 1 && WiFi.stops == 1 && WiFi.STA.connectCalls == 1 && WiFi.ipReads == 0);
   expectSend();
-  serial("r1");
+  serial("11");
 }
 
 void serialMdnsAddressChange() {
@@ -1432,7 +1471,7 @@ void serialMdnsRetry() {
   assert(MDNS.begins == 2 && MDNS.ends == 2 && !MDNS.initialized);
   assert(words.empty());
   expectSend();
-  serial("r1");
+  serial("11");
   mockMillis += 4999;
   rawSerial("net");
   assert(MDNS.begins == 2 && MDNS.ends == 2);
@@ -1455,21 +1494,21 @@ void serialWorker() {
   }
   expect(steps);
   duringSend = [] { mock_rtos::task().pauseDuringExecution(); };
-  rawSerial("r1");
+  rawSerial("11");
   assert(consumed == 0);
   mock_rtos::task().pump();
   assert(consumed == 3 && words.empty());
-  rawSerial("state r");
+  rawSerial("state 1");
   rawSerial("temp");
-  for (const char* command : {"l1", "s1", "t1", "r0", "t0", "JOBS", "jobs extra"}) rawSerial(command);
+  for (const char* command : {"21", "31", "41", "10", "40", "JOBS", "jobs extra"}) rawSerial(command);
   assert(consumed == 3 && words.empty());
   mock_rtos::task().pump();
   // Four unconsumed results prevent starting the fifth job.
   assert(words.size() == 4 && consumed + 4 == expected.size());
-  rawSerial("state r");
+  rawSerial("state 1");
   mock_rtos::task().pump();
   assert(words.size() == 5 && consumed == expected.size());
-  rawSerial("state r");
+  rawSerial("state 1");
   rawSerial("jobs");
   rawSerial("jobs");
   assert((words == std::vector<uint32_t>{0x98CA41, 0x9E0C41, 0x08C541, 0xBE5C01, 0x98CA1A}));
@@ -1485,12 +1524,12 @@ void serialResultContext() {
   // Neither calibration nor targeting would be ready at admission. Earlier
   // FIFO jobs make them ready by the time they are executed.
   expectSequence(17);
-  rawSerial("r1");
-  rawSerial("cal r");
-  rawSerial("set r b 50");
+  rawSerial("11");
+  rawSerial("cal 1");
+  rawSerial("set 1 b 50");
   assert(words.empty());
   mock_rtos::task().pump();
-  rawSerial("state r");
+  rawSerial("state 1");
   assert(words.size() == 17);
 }
 
@@ -1498,9 +1537,9 @@ void serialWorkerUnavailable(bool failMutex) {
   mock_rtos::task().failCreate = !failMutex;
   mock_rtos::task().failMutex = failMutex;
   boot();
-  rawSerial("r1");
+  rawSerial("11");
   rawSerial("jobs");
-  rawSerial("state r");
+  rawSerial("state 1");
   rawSerial("temp");
   assert(words.empty());
 }
@@ -1510,7 +1549,7 @@ void httpWorkerConcurrency() {
   expect({{Call::Begin, 0}, {Call::Ook, 0}, {Call::Power, 0}, {Call::Standby, 0}});
   worker.start();
   mock_rtos::task().pump();
-  const auto right = DeviceId::CornerRight;
+  const auto right = DeviceId::Light01;
   const auto on = LightingRequest::individual(right, Action::On);
   const auto off = LightingRequest::individual(right, Action::Off);
   const auto first = worker.submitHttp(on);
@@ -1563,7 +1602,7 @@ void httpWorkerConcurrency() {
       const auto expected = finished == kNoRequest ? EstimatedPower::Unknown :
           (finished == ids[0].sequence || finished == ids[1].sequence) ? EstimatedPower::Off : EstimatedPower::On;
       assert(lighting.snapshot.devices[static_cast<size_t>(right)].power == expected);
-      assert(lighting.snapshot.devices[static_cast<size_t>(DeviceId::LedStrip)].power == EstimatedPower::Unknown);
+      assert(lighting.snapshot.devices[static_cast<size_t>(DeviceId::Light04)].power == EstimatedPower::Unknown);
     }
   });
   mock_rtos::task().pump();
@@ -1710,6 +1749,8 @@ int main(int argc, char** argv) {
       targetExecution();
     } else if (scenario == "serial-lighting") {
       serialLighting();
+    } else if (scenario == "serial-numeric-rejections") {
+      serialNumericRejections();
     } else if (scenario == "batch-targets") {
       batchTargets();
     } else if (scenario == "batch-preflight") {

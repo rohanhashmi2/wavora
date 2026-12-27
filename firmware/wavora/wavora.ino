@@ -34,7 +34,7 @@ void reportCommand(const wavora::CommandResult& result) {
   switch (result.status) {
     case CommandStatus::Sent:
       Serial.printf("%s -> %s | 0x%06lX\n",
-                    result.device->name,
+                    deviceDisplayName(result.device->id),
                     actionName(result.action),
                     static_cast<unsigned long>(result.word));
       return;
@@ -48,7 +48,7 @@ void reportCommand(const wavora::CommandResult& result) {
       Serial.println("Unsupported command.");
       return;
     case CommandStatus::CycleUnknown:
-      Serial.println("LED strip cycle unknown; use tw, tc, or tn to reset it.");
+      Serial.println("LED strip cycle unknown; use 4w, 4c, or 4n to reset it.");
       return;
     case CommandStatus::RadioError:
       reportRadioError(result.radio);
@@ -57,14 +57,13 @@ void reportCommand(const wavora::CommandResult& result) {
 }
 
 void printMenu() {
-  Serial.println("\n===== WAVORA V2 =====");
+  Serial.println("\n===== WAVORA =====");
   Serial.println("Atmosphere, engineered.");
 
   Serial.println("\nDEVICES:");
-  Serial.println("r = Corner Right");
-  Serial.println("l = Corner Left");
-  Serial.println("s = Spiral Lamp");
-  Serial.println("t = LED Strip");
+  for (const auto& device : kDevices) {
+    Serial.printf("%c = %s\n", device.serialKey, deviceDisplayName(device.id));
+  }
   Serial.println("a = All lights");
 
   Serial.println("\nACTIONS:");
@@ -77,7 +76,7 @@ void printMenu() {
   Serial.println("t = Cycle temperature");
   Serial.println("n = Night light");
 
-  Serial.println("\nExamples: r+, lw, s0, t1");
+  Serial.println("\nExamples: 11, 10, 2+, 3-, 4w, a0");
   Serial.println("m = Show menu");
   Serial.println("=====================");
 }
@@ -119,7 +118,7 @@ static void reportState(const wavora::Device& device) {
     : state.power == EstimatedPower::Off ? "estimated off" : "unknown";
   const char* mode = state.mode == EstimatedMode::Normal ? "estimated normal"
     : state.mode == EstimatedMode::Night ? "estimated night" : "unknown";
-  Serial.printf("%s state (not acknowledged)\nPower: %s\nMode: %s\n", device.name, power, mode);
+  Serial.printf("%s state (not acknowledged)\nPower: %s\nMode: %s\n", deviceDisplayName(device.id), power, mode);
   reportLevel("Brightness", state.brightness, device.capabilities.brightnessLevels);
   reportLevel("Temperature", state.temperature, device.capabilities.temperatureLevels);
 }
@@ -163,7 +162,7 @@ static void reportExecution(const char* operation, const wavora::ExecutionResult
 static void reportBatchDevices(const wavora::BatchResult& batch, const char* operation) {
   for (size_t i = 0; i < batch.count; ++i) {
     const auto& result = batch.devices[i];
-    Serial.printf("%s: ", findDeviceById(result.id)->name);
+    Serial.printf("%s: ", deviceDisplayName(result.id));
     switch (result.status) {
       case BatchDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
       case BatchDeviceStatus::SkippedOff: Serial.println("skipped; estimated off."); break;
@@ -234,7 +233,7 @@ static void handleLightingRequest(const wavora::SerialLine& line) {
   }
   const Device* device = findDeviceBySerialKey(line.device);
   if (device == nullptr) {
-    Serial.println("Use an individual device key: r, l, s, or t.");
+    Serial.println("Use an individual device key: 1, 2, 3, or 4.");
     return;
   }
   switch (line.kind) {
@@ -267,7 +266,7 @@ static void reportScene(wavora::SceneId id, const SceneResult& result) {
   Serial.printf("Scene %s %s.\n", findScene(id)->name,
                 result.status == SceneStatus::Completed ? "complete (estimated; not acknowledged)" : "interrupted");
   for (const auto& device : result.devices) {
-    Serial.printf("%s: ", findDeviceById(device.id)->name);
+    Serial.printf("%s: ", deviceDisplayName(device.id));
     switch (device.status) {
       case SceneDeviceStatus::Skipped: Serial.println("skipped; estimated at scene target."); break;
       case SceneDeviceStatus::NotAttempted: Serial.println("not attempted."); break;
@@ -379,7 +378,7 @@ static void reportFinished(const FinishedRequest& finished) {
       for (const auto& device : kDevices) {
         bool reported = false;
         for (size_t i = 0; i < group.count; ++i) reported |= group.devices[i].device == &device;
-        if (!reported) Serial.printf("%s: not attempted.\n", device.name);
+        if (!reported) Serial.printf("%s: not attempted.\n", deviceDisplayName(device.id));
       }
       break;
     }

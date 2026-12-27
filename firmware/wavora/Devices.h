@@ -7,7 +7,7 @@ namespace wavora {
 
 // Stable identities, independent of display names and registry order.
 enum class DeviceId : uint8_t {
-  CornerRight = 0, CornerLeft = 1, Spiral = 2, LedStrip = 3
+  Light01 = 0, Light02 = 1, Light03 = 2, Light04 = 3
 };
 
 enum class TemperatureCycle : uint8_t { Native, SoftwarePresets };
@@ -31,7 +31,6 @@ struct DeviceCapabilities {
 struct Device {
   DeviceId id;
   char serialKey;
-  const char* name;
   uint32_t frequencyHz;
   uint16_t address;
   RfProtocol protocol;
@@ -47,5 +46,6 @@ extern const Device kDevices[kDeviceCount];
 const Device* findDeviceById(DeviceId id);
 const Device* findDeviceBySerialKey(char key);
 const char* deviceKey(DeviceId id);
+const char* deviceDisplayName(DeviceId id);
 
 }  // namespace wavora

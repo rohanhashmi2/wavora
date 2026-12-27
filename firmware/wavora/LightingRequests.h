@@ -36,7 +36,7 @@ class LightingRequest {
   friend LightingOutcome executeLightingRequest(CommandService&, const LightingRequest&);
 
   RequestKind kind_ = RequestKind::Invalid;
-  DeviceId device_ = DeviceId::CornerRight;
+  DeviceId device_ = DeviceId::Light01;
   Action action_ = Action::Count;
   CalibrationKind calibration_ = CalibrationKind::Full;
   LightingDimension dimension_ = LightingDimension::Brightness;
