@@ -1,32 +1,53 @@
 # Wavora — repository instructions
 
-Wavora is a local-first, ESP32/CC1101 RF home lighting controller. Read docs/rf-reference.md and docs/architecture.md before changing hardware/protocol/device behavior, and docs/design-system.md before UI work. Invoke the wavora-ui project skill for visual changes (or read it explicitly if discovery is unavailable).
+Wavora is a local-first ESP32/CC1101 RF lighting controller with Arduino C++ firmware, embedded vanilla HTML/CSS/JavaScript, and Python-driven host tests.
 
-## Scope and safety
-- Work in small, reviewable milestones. Inspect existing code first; preserve working sketches and local modifications. Ask before overwriting, replacing the toolchain, flashing physical hardware, publishing or adding paid services.
-- Treat RF reference values as verified experimental inputs; do not invent command codes or modify waveforms without tests and approval. Single radio queue; bounded transmissions; no continuous RF or control outside the owner's devices.
-- Store stable device IDs separately from mutable display names; request selections and future scenes reference IDs. Keep all device controls independent. Treat sent commands as estimates, not confirmed hardware status. Don't silently power on, activate modes, or overwrite excluded devices.
-- No cloud service, database, authentication framework or UI library proliferation unless justified. Do not expose the ESP32 API to the Internet. Keep credentials, user IPs, tokens and private photographs out of tracked files, logs, screenshots and example configs.
-- Use strict TypeScript, explicit interfaces, validation at boundaries, consistent naming, and focused reusable modules. Prefer straightforward code over abstractions for hypothetical needs.
-- Use the existing package manager and lockfile, pin firmware dependency versions, and document exact build prerequisites. Never fabricate test results.
+## Work within the existing project
+
+- Inspect the relevant implementation and existing changes before editing. Make small, focused, reviewable changes; do not redesign, refactor or expand scope without an explicit request.
+- Read [system architecture](docs/architecture.md) and [RF reference](docs/rf-reference.md) before firmware, device or protocol changes. Read [web architecture](docs/web-architecture.md) before HTTP, authentication or REST changes.
+- For frontend visual or interaction changes, read [design system](docs/design-system.md) and invoke the [wavora-ui skill](.cursor/skills/wavora-ui/SKILL.md), or read it directly if skill discovery is unavailable.
+- Preserve existing working sketches, local modifications, dependency versions, board settings and partition layout. Ask before replacing the toolchain, changing RF waveforms, flashing hardware, publishing, or adding dependencies or external services.
+- Use straightforward C++ modules compatible with the existing Arduino toolchain, vanilla JavaScript and Python. Validate external inputs at boundaries. No unnecessary frameworks, package managers, build systems, databases or cloud services.
+
+## Lighting and security invariants
+
+- Keep a single serialized RF worker. Preserve bounded transmissions and the experimental RF values; do not invent codes or control devices outside the intended household.
+- Use stable device IDs for commands, selections and scenes independently of display names. Keep light controls independent. Excluded or disabled lights must remain untouched.
+- Treat lighting states as estimated or unknown. A completed job is not physical lamp acknowledgment. Never silently power on a lamp, change mode, calibrate, or replay an uncertain mutation.
+- Preserve the trusted-LAN-only, same-origin HTTP model, server-side authorization and CSRF protections. Do not expose the API publicly.
+- Never read or distribute private credentials unnecessarily. Keep credentials, tokens, private network details and private images out of tracked source, logs, screenshots and shared build artifacts.
 
 ## Git policy
-- The repository owner exclusively performs all Git write operations. Agents may only use read-only Git commands; use `git --no-optional-locks status` to avoid incidental index writes.
-- Never execute `git add`, `commit`, `push`, `pull`, `fetch`, `merge`, `rebase`, `reset`, `stash`, `checkout`, or `switch`. Never create or delete branches or tags, modify remotes, change Git configuration, or otherwise write Git state.
-- Do not request elevated permissions or use another tool to bypass this restriction. When a Git write operation is needed, provide the recommended commands for the owner to run manually.
+
+The maintainer exclusively performs Git write operations. Agents may use read-only Git commands only.
+
+- Use `git --no-optional-locks status` and `git --no-optional-locks diff` for inspection.
+- Never execute `git add`, `commit`, `push`, `pull`, `fetch`, `merge`, `rebase`, `reset`, `stash`, `checkout` or `switch`. Never create/delete branches or tags, modify remotes, change Git configuration or otherwise write Git state.
+- Do not bypass this policy through elevated permissions or another tool. Provide the exact manual commands when a Git write is required.
 
 ## Naming conventions
-- Directories and documentation filenames: kebab-case.
-- Arduino sketches: lowercase; the primary `.ino` basename must match its parent folder exactly (for example, `firmware/wavora/wavora.ino`).
+
+- Directories and documentation filenames: kebab-case, except established names such as README.md, AGENTS.md and SKILL.md.
+- Production Arduino sketch: lowercase, with the primary `.ino` basename matching its parent folder.
 - C++ module filenames and classes: PascalCase. Functions: camelCase. Constants: kPascalCase.
 - Python filenames: snake_case.
-- Existing archived sketches and their matching folders are exempt; preserve their original names.
+- Archived sketches and their matching folders retain their existing names.
 
-## UI
-- Use shared tokens and components; no one-off color/spacing values or redesign without approval. Dark warm amber, accessible contrast and keyboard navigation, responsive layout. Label and disable unavailable actions, present stale/unknown/estimated state honestly.
-- For UI work, use docs/design-system.md and .cursor/skills/wavora-ui/SKILL.md. Mock data must be explicitly identified, and mock controls must actually change mock state.
+## Verification and resource use
 
-## Verification
-- Before finishing: run applicable formatter/lint/typecheck/build/tests; inspect diffs and capture real command results. Never claim hardware tests without owner confirmation.
-- Include changed paths, architecture decisions, actual tests and outputs, known risks, and exact next steps in the handoff (docs/handoff.md).
-- Keep docs aligned with code; avoid unrelated changes.
+Use [testing](docs/testing.md) to select the smallest relevant set of checks for the actual change.
+
+- Documentation-only changes: check Markdown links, anchors and content consistency; run `git --no-optional-locks diff --check`. Do not compile firmware, stage builds, launch browsers or run implementation regression suites.
+- Small copy or cosmetic changes: limit checks to the affected markup, styles and behavior. If the maintainer requests a text-only edit with no tests, respect that scope and report the checks not run.
+- Behavioral firmware, REST or UI changes: run focused regression suites covering affected logic and relevant failure paths. Use applicable syntax checks; do not invent a lint command or introduce a linter solely to satisfy a checklist.
+- Run a full regression or production Verify when the scope warrants it, not for every edit. Do not rebuild identical baselines without a stated need. Report stub and production figures separately.
+- Never upload to or otherwise operate physical hardware without explicit authorization. Do not claim a hardware check unless it was actually performed and reported.
+- Reuse existing fixtures, keep scratch files outside tracked sources, stop previews and test processes started for the task, and remove only temporary artifacts created by that task when they are no longer needed. Preserve intentionally retained outputs.
+
+## Review and documentation
+
+- Inspect the final diff, identify changed files, and report actual checks and results, failures, skipped verification and consequential limitations. Keep reports concise.
+- Maintain documentation as a description of the current system, not a running change log. Update the appropriate document only when behavior, configuration, API contracts or verified procedures change.
+- Do not create milestone journals, handoff files or repeated historical reports. Git preserves project history.
+- Do not fabricate results, promise physical acknowledgment, or describe incomplete checks as passing.

@@ -1,51 +1,148 @@
-# Wavora design system
+# Design system
 
-Brand: **Wavora** / **Atmosphere, engineered.** Warm, quiet, practical; a lighting control surface, not a marketing landing page. The signed-in dashboard follows the owner's approved reference. Its CSS tokens live in [`DashboardPage.h`](../firmware/wavora/DashboardPage.h); the existing login uses the original palette below and was not restyled.
+**Wavora — Atmosphere, engineered.**
 
-## Tokens
-Define semantic CSS custom properties. Avoid raw hex in individual components.
+Warm, quiet and practical. Wavora is a lighting control surface, not a marketing page. Use consistent components, restrained amber accents and concise language. Authentication styles live in [`BrowserPages.h`](../firmware/wavora/BrowserPages.h). Dashboard and Settings styles live in [`DashboardPage.h`](../firmware/wavora/DashboardPage.h), with behavior in [`DashboardScript.h`](../firmware/wavora/DashboardScript.h).
+
+## Visual foundations
+
+Authentication pages and the dashboard use separate palettes. Use the semantic CSS custom properties defined in each stylesheet rather than repeating raw color values.
+
+### Authentication palette
 
 | Token | Value | Purpose |
-|---|---|---|
-| background | #171715 | page |
-| surface | #252522 | card |
-| surface-raised | #30302C | hover / nested surface |
-| input-surface | #1E1E1C | text inputs, including autofill where supported |
-| border | #3A3A35 | subtle card and control outlines |
-| text | #F2EDE5 | primary |
-| muted | #BDB8AD | secondary |
-| accent | #E9B779 | warm amber accent |
-| accent-subtle | #443323 | selected/on background |
-| on-accent | #21180E | text on amber |
-| success | #8FC8A1 | positive state |
-| warning | #F2CA82 | uncertain/mixed |
-| danger | #F0A3A3 | error |
-| focus | #F4CF99 | visible focus |
+| --- | --- | --- |
+| background | `#171715` | Page |
+| surface | `#252522` | Card |
+| input-surface | `#1E1E1C` | Inputs and autofill |
+| border | `#3A3A35` | Subtle outlines |
+| text | `#F2EDE5` | Primary text |
+| muted | `#BDB8AD` | Supporting and footer text |
+| accent | `#E9B779` | Brand and submit button |
+| on-accent | `#21180E` | Text on amber |
+| focus | `#F4CF99` | Visible keyboard focus |
+| danger | `#F0A3A3` | Error |
+| radius-card | `16px` | Sign-in and locked cards |
+| radius-control | `8px` | Inputs and buttons |
 
-Use 4/8/12/16/24/32 px spacing; `radius-card` is 16 px and `radius-control` is 8 px. Reserve full pills for suitable toggle controls. Use the system sans-serif stack for authentication; use 14–16 px body text, 12–14 px supporting text and 24–32 px page titles. Use Lucide icons consistently where needed in the dashboard. Target WCAG AA contrast; test text, focus, disabled and selected states. Minimum target 44x44px wherever practical.
+### Dashboard palette
 
-## Authentication cards
-Use one responsive card for sign-in and locked states, with 24–32 px inner padding. Center it on both axes with page padding and room to scroll on short screens. Center the **Wavora** heading, subtitle, and descriptions; keep field labels start-aligned. The sign-in subtitle is **Sign in to your lighting hub**. The browser field is labeled **Password** and has `autocomplete="current-password"`; it still accepts the generated access key. Preserve the username and password field identities and browser/Apple Passwords affordances when styling dark autofill.
+| Token | Value | Purpose |
+| --- | --- | --- |
+| canvas | `#111110` | Page |
+| bg | `#171716` | App shell |
+| surface | `#242423` | Cards, master groups and panels |
+| field | `#1d1d1c` | Buttons, inputs and disabled cards |
+| stroke | `#3b3b37` | Outlines and separators |
+| fg | `#f3f0e9` | Primary text |
+| muted | `#b0afa7` | Bylines and secondary text |
+| amber | `#e5b575` | Accent, selection, focus and status |
+| ambertext | `#251b10` | Text on amber |
+| amberwash | `#363026` | Lit bulb background |
+| track | `#494742` | Slider track and unknown range |
+| open-stroke | `#62513a` | Open light-card outline |
+| disabled-stroke | `#333330` | Disabled light-card outline |
+| switch-off | `#55534e` | Disabled availability switch |
+| control | `44px` | Standard control size |
 
-Place the trusted-LAN and unencrypted HTTP notice in a smaller, centered, muted footer below the action and feedback. While submitting, disable the action and show the CSS-only circular indicator with **Signing in…** or **Signing out…** inside the button. Under reduced motion keep the indicator still; the text always conveys progress. Announce loading as status and present errors separately as alerts. Reserve one line for errors and let longer messages wrap and expand naturally. Keep the focus outline independent of subtle input borders.
+Dashboard radii are 12 px on the app shell, master groups, scene tiles, overlays and Settings rows; 13 px on light cards; 11 px on lamp glyphs; 9 px on buttons and notices; and 7 px on the accordion header. Keyboard focus uses a 2 px `--amber` outline.
 
-## Dashboard hierarchy
-The approved shell shows enabled-only estimated on/off/unknown counts, master power, temperature preference and brightness, a six-column scene grid (three on mobile), and accordion light cards. On short Dashboard or Settings views the status and security footer sits at the viewport bottom; tall content scrolls normally. Settings uses the same header and a Back button. The title is **Lighting** because the REST API does not expose a room name.
-- A scene tile runs its preset in one tap. Amber means the last successfully applied scene whose targets are still supported by the current estimates, not an active physical state. The single **Details** control, with its info icon and label, opens that scene's preset targets without sending commands. Mark disabled targets inline and mute their rows. Omitted devices are unchanged.
-- Use the same lightbulb in Dashboard, Settings and scene targets. Disabled lights remain muted and visible without power or expand controls. Unknown power offers a gray **Turn on** action and does not imply Off.
-- Settings availability uses an amber/right or gray/left switch; unknown availability does not announce a checked value. During a save, the shared 44px bulb container shows the spinner and the switch retains the hub's value. Night light is no longer a dashboard control. External night-mode estimates still block normal-mode level adjustments.
-- All four lamps have independent controls in firmware, including each corner's power. Display names currently come from compile-time configuration and render by stable device ID.
-- Global brightness and temperature can exclude individual lamps. Explicit master All On/Off still addresses every enabled lamp regardless of those exclusions; label this distinction. Persistently disabled lamps remain visible, are not treated as Off, and receive no RF.
-- [Fixed scenes](architecture.md#fixed-lighting-scenes) assign independent power and brightness targets. When both corners are on in a scene, their targets match without linking the controls. The comparatively strong Spiral Lamp gets lower targets in shared scenes; equal percentages do not imply equal light output. A scene badge must not claim active when device state is unknown or differs. Sparse scenes leave omitted lamps unchanged; the dashboard must not treat omission as Off. No custom scene editor in the initial release.
-- Master controls are labeled **Power**, **Temperature preference** and **Brightness**. Brightness sits full width beneath the two upper groups, with a minus button, horizontal slider and plus button matching the individual brightness controls. Scenes keep the byline **Set the atmosphere.** Resync, Details and individual power buttons share a 100 × 44 px neutral control, including Details on mobile. Estimated On keeps the amber fill.
-- Master brightness has no single authoritative estimate. When every included lamp shares one normalized brightness, the slider shows that value. When they differ, a compact **Mixed** label appears beside the heading and the slider starts at the average of the known included values; that average is not a measured level for every lamp. Mixed state still allows a deliberate common target. Unknown prerequisites disable the slider and relative buttons and never present unknown as 0%. No eligible lamps also disable the controls. The existing **Resync required** row stays below all master groups.
-- **Resync:** Neutral refresh buttons beside Lighting and on a labeled row in eligible expanded cards open the same native dialog. The row byline is **Recalibrate lighting levels.**, or **Resync required** when recovery is needed. While the dialog is open the originating button uses an amber outline. The dialog defaults to Brightness and temperature, opens with focus on its heading, and offers Brightness only. The global included/excluded count follows the description in parentheses. Cancel and Resync stay equal width. No command is sent by dismissal. During execution the initiating button shows one centered spinner in place of its icon and label.
-- Successful deliberate lighting commands show a short notice such as **Corner Right · On** or **Cozy applied**. Notices last about three seconds and replace the previous success notice. Failures stay separately dismissible. Polling, no-op results, cancelled dialogs and Details do not announce success.
-- **Scene Details:** Show only with a selected scene. Use an amber-outlined info button while open and a compact popover anchored below it where space permits. Rows show names and right-aligned amber percentages or muted Off; disabled labels are inline and omitted targets never appear. The popover does not move surrounding content or submit a job.
-- Temperature preference is separate from the scene: Warm (default after restart), Neutral, or Cool. Scene switching keeps the preference; preference switching preserves individual power and estimated brightness, including manual adjustments. When brightness remains known after the temperature change, the firmware does not home or restore it. Exclusions affect the current operation only. The dashboard displays the preference separately from per-lamp estimates: skipped, excluded, or partially updated lamps may differ. See the [developer Serial interface](radio-recovery.md#temperature-preferences).
-- Individual brightness uses native slider steps submitted as normalized 0–100% (0% is not power off), plus relative +/- actions. A slider gesture submits only its final value. Master absolute brightness uses the same 0–100% commit and existing selected-target planner. Master +/- steps each included lamp by one native level from its own estimate; lamps already at that endpoint are skipped. Temperature uses Warm, Neutral and Cool at the planner's existing normalized targets. After an ordinary successful individual temperature change from known normal-mode state, the brightness slider and +/- controls remain available from the authoritative estimate. Resync is not required solely because temperature changed. Unknown levels are not replaced with guessed values. Dashboard and Settings bulb containers are 44 × 44 CSS pixels.
-- Status labels distinguish requested/sent/estimated/unknown, pending and offline. Spinners reuse the sign-out style and reserve the initiating control's size. Keep scroll, focus and open accordions stable during requests. Warn persistently on failure or uncertainty until dismissed. Read fresh estimates before a new deliberate operation; never automatically replay or fabricate confirmation.
-- Mock mode explicitly labeled. The UI must be keyboard accessible, focus-visible, screen-reader labeled; don't rely on color alone. Respect reduced motion.
+- Use the system sans-serif stack, 14–16 px body text, 12–14 px supporting text and 24–32 px page titles.
+- Use a 4/8/12/16/24/32 px spacing scale. Preserve compact, consistent spacing between headings and bylines.
+- Use consistent Lucide-style line icons. All device cards use the same lightbulb icon, regardless of fixture type.
+- Target 44 × 44 CSS px controls wherever practical. Details, Resync and individual power share a 100 × 44 px standard size, with responsive adjustments where needed. Details retains its label on mobile.
+- Neutral buttons use a subtle border and an amber hover border. Selected actions use amber fill and dark text; open disclosures use an amber outline.
+- Enabled interactive controls use a pointer cursor; unavailable controls use a not-allowed cursor. Do not rely on color alone.
 
-## Component contract
-Build reusable Button, Toggle, Slider, Card, Status, SceneTile, and DeviceCard (or equivalent). Keep device state in one store/service, not duplicated per widget. Test mobile and desktop layouts and long renamed device labels before approval.
+## Authentication
+
+Sign-in and locked pages use one responsive card, centered vertically and horizontally, with 24–32 px inner padding and sufficient scrolling space on small screens.
+
+Center the brand, **Sign in to your lighting hub** subtitle and supporting text. Keep form labels start-aligned. Label the generated access key field **Password** and retain `autocomplete="current-password"` and password-manager compatibility.
+
+Place the trusted-LAN and unencrypted-HTTP notice in a muted, centered footer. Show a circular progress indicator with **Signing in…** while submitting, disable duplicate submissions and announce progress. Reserve space for feedback while allowing long errors to wrap. Use the same progress treatment for sign-out; the dashboard logout button replaces its icon with a spinner.
+
+## Dashboard layout
+
+The dashboard and Settings share the same header and brand byline. Settings replaces the Settings icon with a Back arrow. The logout action remains in the header.
+
+The dashboard heading is **Lighting**, with a compact summary of enabled lights and estimated power. Do not treat unknown power as Off. The main content is ordered as follows:
+
+1. Master power, temperature preference and brightness.
+2. Scenes.
+3. Individual light cards.
+
+The footer contains hub connectivity, available queue slots and the estimate/trusted-LAN/HTTP warning. Keep the separator and footer at the bottom on short pages; let long content scroll naturally. Center footer text on narrow screens. During initial loading, center the loader and **Loading dashboard…** status both vertically and horizontally; provide Retry on failure.
+
+## Master controls
+
+Use **Power**, **Temperature preference** and **Brightness** as group headings. Power and temperature share the upper row on wide screens; brightness spans the full width below. Stack groups on narrow screens.
+
+- Power uses text-only **All on** and **All off** controls. Do not select either for mixed or unknown power.
+- Temperature preference offers **Warm**, **Neutral** and **Cool**. The selected preference is a requested global target, not a claim that all lights match it.
+- Brightness uses a minus button, horizontal slider and plus button. Match individual control geometry and center plus/minus symbols.
+- When eligible lights have equal estimated brightness, show the common value. When they differ, label the heading **Average** and position the slider at the average of known included values. This is not a shared measured brightness.
+- A slider commits one normalized target on release; +/- adjusts each eligible light by one native step. Never display unknown levels as 0%.
+- Disable level controls when prerequisites are unknown or non-normal, or when no eligible devices exist. Place **Resync required** below all master groups, aligned left, when recovery is required.
+
+Master power addresses all enabled lights. Master level adjustments apply only to eligible lights and never implicitly power on disabled, off or unknown-power lights. See [system architecture](architecture.md#selected-device-global-targets).
+
+## Scenes
+
+Use the section heading **Scenes** and the byline **Set the atmosphere.** Display the six preset tiles in a six-column grid on wide screens and a three-column grid on mobile. Use consistent icon sizing, generous vertical padding and readable names.
+
+A tile activates its scene directly with one tap. Amber fill and dark text identify the last successfully applied scene whose targets still match authoritative estimates. Do not claim a physical active scene. Clear selection when estimates no longer support it.
+
+Show a single **Details** button beside the section heading only while a scene is selected. Retain its info icon and text on mobile. Open a compact anchored popover without shifting surrounding content or sending a command. Use an amber outline while open. Dismiss by the close button, outside interaction or Escape; restore focus appropriately.
+
+The scene name is the popover heading. List device names and right-aligned target percentages or Off, without redundant device icons. Show percentages in amber, Off in muted text and disabled labels inline as **(Disabled)**. Omitted targets do not appear. Disabled targets are muted and excluded from execution.
+
+## Individual light cards
+
+Each light is represented by an accordion card with a square 44 × 44 px bulb container, display name, concise status byline, expansion chevron and power action.
+
+- Estimated on: show known brightness percentage and temperature label when available; highlight the power button and bulb treatment.
+- Estimated off: byline **Powered off**.
+- Unknown power: byline **Power unknown**, with a neutral **Turn on** action.
+- Disabled: muted card and **Disabled** byline, without power or expansion controls.
+- Unknown levels: convey unavailability without inventing percentages or mode values.
+
+Expanded cards contain **Brightness** (minus, slider, plus), **Temperature** (Warm, Neutral, Cool) and a labeled Resync row where eligible. Use two columns on wide screens and stack on narrow screens. Keep level headings free of redundant inline values. Use the byline for compact state summaries.
+
+Normal level controls require established eligible estimates. Unknown or externally established night-mode estimates block normal level adjustment. Night light is not a dashboard control.
+
+## Settings
+
+Use the same shell, heading/byline hierarchy and device icon container sizing as the dashboard. The Settings page contains availability switches for the device list.
+
+Amber/right means enabled and gray/left means disabled. Unknown availability must not be announced as checked. Disabling a light leaves physical power unchanged, excludes it from lighting operations and prevents expansion of its main card. Re-enabling does not establish its physical power or levels.
+
+During an availability job, replace the bulb icon with a spinner and retain the previous authoritative switch position until the hub refreshes.
+
+## Resync dialog
+
+Use the same neutral refresh-icon **Resync** button beside Lighting and on the individual card's labeled Resync row. The row byline is **Recalibrate lighting levels.** or **Resync required** when applicable.
+
+Both entry points open a shared native confirmation dialog with a responsive width consistent with the dashboard. The title identifies the scope. Match the description to other section bylines; append the global included/excluded count in parentheses within the description.
+
+Offer two compact radio choices:
+
+- Brightness only
+- Brightness and temperature (default)
+
+Use 18 px radio circles, 15 px option text and compact 32 px option rows with no extra gap. Give Cancel and Resync equal widths. The selected initiating control has an amber outline while the dialog is open. Initial focus goes to the heading without a decorative heading outline; keyboard-operated controls retain visible focus. Dismissal sends no command. Confirming executes only the eligible confirmed scope.
+
+Resync visibly resets brightness to minimum and, for full calibration, temperature to warmest. It does not turn lights on or restore their previous levels.
+
+## Loading, feedback and accessibility
+
+- Keep scroll position, keyboard focus and open accordions stable during polling and operations.
+- Lock conflicting mutations while a deliberate operation is outstanding. Only the initiating control shows loading feedback; do not shift surrounding layout.
+- Use a thin circular amber spinner. Match button spinners to text size and scene spinners to icon size. Replace the scene icon, not its name. Replace the full Resync icon/label slot with one spinner. Slider commits show directional loading feedback on +/- where applicable.
+- Update displayed estimates and switches from the hub, not submitted intent. Do not optimistically declare a completed physical change.
+- Successful deliberate non-noop lighting operations show a concise notice for about three seconds; replace the previous success notice. All scene activations follow the same notice policy. Polling, cancelled dialogs, Details and no-op results do not announce success.
+- Keep failures and uncertain/partial outcomes dismissible and distinguish them from successful job completion. Never automatically replay an uncertain mutation.
+- Preserve keyboard navigation, visible focus, accessible names, screen-reader status announcements and reduced-motion behavior. Target WCAG AA contrast without claiming formal conformance.
+- Test at desktop and narrow mobile widths, including 390 px and 320 px. Label synthetic preview data clearly.
+
+Use reusable controls and a shared authoritative state model. Consult [web architecture](web-architecture.md#dashboard-delivery) for transport and [testing](testing.md) for verification procedures.
