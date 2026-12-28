@@ -10,7 +10,7 @@ constexpr char kDashboardScript[] = R"JS(
     lamp: '<path d="M9 18h6m-5 4h4m-5-7c0-2-3-3-3-6a6 6 0 0 1 12 0c0 3-3 4-3 6z"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 2.5 2 .9 2.4-1.1 2 3.4-1.8 1.8v3l1.8 1.8-2 3.4-2.4-1.1-2 .9-.7 2.5h-4l-.7-2.5-2-.9-2.4 1.1-2-3.4 1.8-1.8v-3L3 8.7l2-3.4 2.4 1.1 2-.9Z"/>',
-    refresh: '<path d="M20 7v5h-5M4 17v-5h5m-4.5-3a8 8 0 0 1 13-3L20 9M4 15l2.5 3a8 8 0 0 0 13-3"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 4v6h-6"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     plus: '<path d="M5 12h14M12 5v14"/>',
     minus: '<path d="M5 12h14"/>',
@@ -174,7 +174,8 @@ constexpr char kDashboardScript[] = R"JS(
         slot.append(glyph, spinner());
         node.append(slot);
         bind(node, {key: `${device.id}-${action}`, path: `${path}/actions`, body: {action},
-          deviceIds, label: node.getAttribute('aria-label'), guard: () => normalLevel(currentDevice(device.id), 'brightness')},
+          deviceIds, label: node.getAttribute('aria-label'), success: `${device.name} · Brightness updated`,
+          guard: () => normalLevel(currentDevice(device.id), 'brightness')},
         ready && normalLevel(device, 'brightness'));
       }
       const slider = device.brightness === null ? element('span', 'range-unknown') : element('input');
@@ -220,6 +221,7 @@ constexpr char kDashboardScript[] = R"JS(
               normalLevel(current, 'brightness')) submit({
             key: `${device.id}-${value > native ? 'brighter' : 'dimmer'}`,
             path: `${path}/targets`, deviceIds, label: `${device.name} brightness`,
+            success: `${device.name} · Brightness updated`,
             body: {dimension: 'brightness', percent: normalize(value, range)},
             guard: () => {
               const next = currentDevice(device.id);
@@ -241,7 +243,8 @@ constexpr char kDashboardScript[] = R"JS(
         node.setAttribute('aria-label', `${device.name} temperature: ${name}`);
         loadingSlot(node);
         bind(node, {key: `${device.id}-temperature-${index}`, path: `${path}/targets`, deviceIds,
-          label: `${device.name} temperature · ${name}`, body: {dimension: 'temperature', percent: index * 50},
+          label: `${device.name} temperature · ${name}`, success: `${device.name} · ${name}`,
+          body: {dimension: 'temperature', percent: index * 50},
           guard: () => normalLevel(currentDevice(device.id), 'temperature')},
         ready && normalLevel(device, 'temperature'));
         choices.append(node);
@@ -251,11 +254,12 @@ constexpr char kDashboardScript[] = R"JS(
     }
     if (resyncEligible(device, 'full') || resyncEligible(device, 'brightness')) {
       const row = element('div', 'resync-row');
-      if (device.brightness === null || device.mode !== 'normal' ||
-          (device.capabilities.relativeTemperature && device.temperature === null)) {
-        row.append(element('p', 'hint', 'Resync required'));
-      }
-      row.append(resyncButton(device.id, ready));
+      const copy = element('div', 'resync-copy');
+      const recovery = device.brightness === null || device.mode !== 'normal' ||
+        (device.capabilities.relativeTemperature && device.temperature === null);
+      copy.append(element('h3', '', 'Resync'),
+        element('p', '', recovery ? 'Resync required' : 'Recalibrate lighting levels.'));
+      row.append(copy, resyncButton(device.id, ready));
       panel.append(row);
     }
   }
@@ -300,7 +304,8 @@ constexpr char kDashboardScript[] = R"JS(
       power.setAttribute('aria-label', `Turn ${action} ${device.name}${device.power ? ` (estimated ${device.power})` : ''}`);
       loadingSlot(power);
       bind(power, {key: device.id, path: `devices/${encodeURIComponent(device.id)}/actions`,
-        body: {action}, deviceIds: [device.id], label: `${device.name} · Turn ${action}`}, ready);
+        body: {action}, deviceIds: [device.id], label: `${device.name} · Turn ${action}`,
+        success: `${device.name} · ${action === 'on' ? 'On' : 'Off'}`}, ready);
       head.append(power);
     }
     levels(device, panel, ready);
@@ -322,6 +327,7 @@ constexpr char kDashboardScript[] = R"JS(
     const control = toggle(`${device.name} availability`, device.enabled);
     bind(control, {key: `enable-${device.id}`, path: `devices/${encodeURIComponent(device.id)}/enabled`,
       body: {enabled: !device.enabled}, label: `${device.enabled ? 'Disable' : 'Enable'} ${device.name}`,
+      success: `${device.name} ${device.enabled ? 'disabled' : 'enabled'}`,
       settings: true}, ready && device.enabled !== null, submit, indicator);
     row.append(info, control);
     return row;
@@ -339,7 +345,7 @@ constexpr char kDashboardScript[] = R"JS(
       tile.prepend(slot);
       const members = scene.targets.map(target => target.deviceId);
       bind(tile, {key: `scene-${scene.id}`, path: `scenes/${encodeURIComponent(scene.id)}/activate`,
-        body: {}, deviceIds: members, label: scene.name, scene: scene.id},
+        body: {}, deviceIds: members, label: scene.name, scene: scene.id, success: `${scene.name} applied`},
       ready && devices.some(device => device.enabled === true && members.includes(device.id)));
       return tile;
     });
@@ -414,10 +420,16 @@ constexpr char kDashboardScript[] = R"JS(
       (!id || id === device.id) && resyncEligible(currentDevice(device.id), kind)).map(device => device.id);
   }
   function resyncButton(id, ready) {
-    const node = button('Resync', 'outline');
+    const node = button(undefined, 'action');
+    const slot = element('span', 'command-slot');
+    const label = element('span', 'command-label');
+    label.append(icon('refresh'), element('span', '', 'Resync'));
+    slot.append(label, spinner());
+    node.append(slot);
     node.setAttribute('aria-label', id ? `Resync ${currentDevice(id).name}` : 'Resync lights');
-    loadingSlot(node);
-    node.prepend(icon('refresh'));
+    if (get('resync-dialog').open && resyncScope?.key === (id ? `resync-${id}` : 'resync-all')) {
+      node.classList.add('open');
+    }
     bind(node, {key: id ? `resync-${id}` : 'resync-all', device: id}, ready &&
       (resyncIds(id, 'full').length > 0 || resyncIds(id, 'brightness').length > 0), openResync);
     return node;
@@ -431,9 +443,9 @@ constexpr char kDashboardScript[] = R"JS(
     for (const option of form.elements.kind) option.disabled = !stable || !resyncIds(device, option.value).length;
     const count = stable ? resyncIds(device, form.elements.kind.value).length : 0;
     get('resync-confirm').disabled = count === 0;
-    get('resync-summary').textContent = !stable ? 'Lighting state unavailable.' : device
-      ? (count ? '' : form.elements.kind.value === 'brightness' ? 'Brightness only requires normal mode.' : 'Resync unavailable.')
-      : `${count} ${count === 1 ? 'light' : 'lights'} included · ${latest.catalog.devices.length - count} excluded`;
+    get('resync-summary').textContent = !stable ? ' Lighting state unavailable.' : device
+      ? (count ? '' : form.elements.kind.value === 'brightness' ? ' Brightness only requires normal mode.' : ' Resync unavailable.')
+      : ` (${count} ${count === 1 ? 'light' : 'lights'} included · ${latest.catalog.devices.length - count} excluded)`;
   }
   function openResync(intent) {
     if (!canSubmit() || !latest.state.bootId || get('resync-dialog').open) return;
@@ -444,9 +456,9 @@ constexpr char kDashboardScript[] = R"JS(
     const dialog = get('resync-dialog');
     const x = window.scrollX, y = window.scrollY;
     dialog.showModal();
+    controls.find(([, key]) => key === intent.key)?.[0]?.classList.add('open');
     resyncOptions();
-    const option = form.querySelector(':checked:not(:disabled)') ?? form.querySelector('input:not(:disabled)');
-    (option ?? get('resync-close')).focus({preventScroll: true});
+    get('resync-title').focus({preventScroll: true});
     if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
   }
   function sceneEvidence(id) {
@@ -540,7 +552,8 @@ constexpr char kDashboardScript[] = R"JS(
     get('master').replaceChildren(...['on', 'off'].map(power => {
       const node = segment(`All ${power}`, master(power));
       loadingSlot(node);
-      bind(node, {key: `all-${power}`, path: 'master/power', body: {power}, label: `All ${power}`}, ready);
+      bind(node, {key: `all-${power}`, path: 'master/power', body: {power}, label: `All ${power}`,
+        success: `All lights · ${power === 'on' ? 'On' : 'Off'}`}, ready);
       return node;
     }));
     get('preference').replaceChildren(...temperatures.map((name, index) => {
@@ -549,7 +562,8 @@ constexpr char kDashboardScript[] = R"JS(
       node.setAttribute('aria-label', `Temperature preference: ${name}`);
       loadingSlot(node);
       bind(node, {key: `preference-${index}`, path: 'temperature-preference', body: {preference},
-        label: `Temperature preference · ${name}`, settings: true, guard: () => preferenceReady(index)},
+        label: `Temperature preference · ${name}`, success: 'Temperature preference updated',
+        settings: true, guard: () => preferenceReady(index)},
       settingsReady && preferenceReady(index));
       return node;
     }));
@@ -617,6 +631,7 @@ constexpr char kDashboardScript[] = R"JS(
   dialog.addEventListener('close', () => {
     if (dialog.open || expired) return;
     const origin = controls.find(([, key]) => key === resyncScope?.key)?.[0];
+    origin?.classList.remove('open');
     (origin && !origin.disabled ? origin : get('dashboard-heading')).focus({preventScroll: true});
   });
   form.addEventListener('change', resyncOptions);
@@ -629,7 +644,7 @@ constexpr char kDashboardScript[] = R"JS(
     const kind = form.elements.kind.value;
     const ids = resyncIds(device, kind);
     dialog.close();
-    submit({key, deviceIds: ids, label: get('resync-title').textContent,
+    submit({key, device, deviceIds: ids, label: get('resync-title').textContent,
       resync: {ids, kind, boot, completed: 0, checkedAt: 0}});
   });
   get('retry').addEventListener('click', () => {
@@ -787,8 +802,10 @@ constexpr char kDashboardScript[] = R"JS(
       if (command.scene) {
         command.appliedScene = command.scene;
         command.disabledTargets = result.devices.filter(device => device.status === 'disabled').map(device => device.deviceId);
-        announce(`${command.label} applied`);
       }
+      const idle = ['already_at_target', 'no_op'];
+      command.ok = !idle.includes(result.status) &&
+        !(result.devices.length > 0 && result.devices.every(device => idle.includes(device.status)));
       if (command.resync) {
         const batch = command.resync;
         if (!result.devices.some(device => device.deviceId === batch.ids[batch.completed] &&
@@ -837,9 +854,12 @@ constexpr char kDashboardScript[] = R"JS(
         batch.checkedAt = checkedAt;
       }
       if (command?.done) {
-        if (command.resync?.advance) {
-          const count = command.resync.completed;
-          announce(count === 1 ? '1 light resynced' : `${count} lights resynced`);
+        if (command.ok) {
+          if (command.resync?.advance) {
+            const count = command.resync.completed;
+            announce(command.device ? `${currentDevice(command.device)?.name ?? 'Light'} resynced` :
+              `${count} ${count === 1 ? 'light' : 'lights'} resynced`);
+          } else if (command.success) announce(command.success);
         }
         if (command.appliedScene && state.bootId === command.id.slice(0, 16)) {
           clearScene();

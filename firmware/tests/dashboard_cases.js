@@ -221,11 +221,23 @@
     card('test-b').querySelector('.expand-head').click();
     const night = card('test-b');
     assert(!get('lights').querySelector('.availability,.night-notice') &&
-      Array.from(night.querySelectorAll('.body button:not(.outline)')).every(button => button.disabled),
+      Array.from(night.querySelectorAll('.body button:not(.action)')).every(button => button.disabled) &&
+      night.querySelector('.resync-copy p').textContent === 'Resync required',
       'Night light UI removed, normal controls interlocked');
+    assert(select('.master h3').textContent === 'Power' &&
+      get('scenes-heading').nextElementSibling.textContent === 'Set the atmosphere.' &&
+      !get('preference-hint').hidden && get('preference-hint').textContent.includes('Resync required') &&
+      card('test-a').querySelector('.resync-copy p').textContent === 'Recalibrate lighting levels.',
+    'headings, scene byline, master hint and individual Resync copy');
     assert(!select('.scene-preview') && get('scene-toggle').hidden &&
-      (getComputedStyle(select('.details-label')).position === 'absolute') === (width <= 600),
-    'single disabled Details control with responsive label');
+      getComputedStyle(select('.details-label')).position !== 'absolute' &&
+      select('.details-label').textContent === 'Details',
+    'single disabled Details control with visible label');
+    if (width > 600) {
+      assert(power('test-a').getBoundingClientRect().width === 100 &&
+        power('test-a').getBoundingClientRect().height === 44 &&
+        select('#global-resync button').getBoundingClientRect().width === 100, 'shared action button size');
+    }
     get('view-toggle').click();
     assert(get('dashboard').hidden && !get('settings').hidden &&
       get('view-toggle').getAttribute('aria-label') === 'Back to dashboard' &&
@@ -260,6 +272,7 @@
     rows[0].power = binary('off');
     await terminal({status: 'sent', devices: [{status: 'sent'}]});
     assert(status() === '' && get('warning').hidden && byline('test-a') === 'Powered off' &&
+      get('scene-message').textContent === `${devices[0].name} · Off` &&
       document.activeElement === power('test-a') && window.scrollY === scrollBefore &&
       !card('test-a').querySelector('.body').hidden, 'terminal refresh keeps focus, scroll and expansion');
     await clickCommand(power('test-a'), 'devices/test-a/actions', {action: 'on'});
@@ -283,7 +296,9 @@
     rows[0].brightness = level(4, 67);
     await terminal();
     assert(card('test-a').querySelector('input').value === '4' && window.scrollY === scrollBefore &&
-      document.activeElement === card('test-a').querySelector('input'), 'slider uses native range and refreshes in place');
+      document.activeElement === card('test-a').querySelector('input') &&
+      get('scene-message').textContent === `${devices[0].name} · Brightness updated`,
+    'slider uses native range and refreshes in place');
     const same = posts.length;
     const updatedSlider = card('test-a').querySelector('input');
     updatedSlider.dispatchEvent(new Event('change'));
@@ -293,14 +308,22 @@
       () => updatedSlider.dispatchEvent(new Event('change')));
     assert(card('test-a').querySelector('[aria-busy=true]').dataset.command === 'test-a-brighter', 'increase spinner');
     await terminal();
+    dismissSceneNotice();
     await clickCommand(card('test-a').querySelector('[data-command$=-brighter]'), 'devices/test-a/actions', {action: 'brighter'});
     await terminal({status: 'sent', devices: [{status: 'sent'}]});
-    assert(byline('test-f') === 'Levels unknown', 'relative step does not invent an estimate');
+    assert(byline('test-f') === 'Levels unknown' &&
+      get('scene-message').textContent === `${devices[0].name} · Brightness updated`,
+    'relative step does not invent an estimate');
+    dismissSceneNotice();
+    await clickCommand(card('test-a').querySelector('[data-command$=-brighter]'), 'devices/test-a/actions', {action: 'brighter'});
+    await terminal({status: 'already_at_target', devices: [{deviceId: 'test-a', status: 'already_at_target'}]});
+    assert(get('scene-notice').hidden, 'no-op completion does not announce success');
     await clickCommand(card('test-a').querySelector('[data-command$=temperature-1]'),
       'devices/test-a/targets', {dimension: 'temperature', percent: 50});
     rows[0].temperature = level(5, 50);
     await terminal();
-    assert(byline('test-a') === '67% · Neutral', 'temperature maps through 11-level native range');
+    assert(byline('test-a') === '67% · Neutral' &&
+      get('scene-message').textContent === `${devices[0].name} · Neutral`, 'temperature maps through 11-level native range');
     assert(all('#preference button').every(button => button.disabled), 'global preflight blocked by Night light/unknown levels');
     rows[1].power = rows[5].power = binary('off');
     await refresh();
@@ -309,7 +332,8 @@
     state.temperaturePreference = 'warm';
     rows[0].temperature = level(0, 0);
     await terminal();
-    assert(pressed('preference')[0] === 'Warm', 'global preference follows hub');
+    assert(pressed('preference')[0] === 'Warm' &&
+      get('scene-message').textContent === 'Temperature preference updated', 'global preference follows hub');
     get('view-toggle').click();
     const availability = () => select('.setting[data-device-id=test-c] .availability');
     await clickCommand(availability(), 'devices/test-c/enabled', {enabled: true});
@@ -317,7 +341,8 @@
       getComputedStyle(availability().closest('.setting').querySelector('.lamp-glyph .spinner')).display !== 'none', 'bulb loader and no optimistic change');
     Object.assign(rows[2], {enabled: true, power: binary(null), mode: binary(null)});
     await terminal();
-    assert(availability().getAttribute('aria-checked') === 'true' && byline('test-c') === 'Power unknown',
+    assert(availability().getAttribute('aria-checked') === 'true' && byline('test-c') === 'Power unknown' &&
+      get('scene-message').textContent === 'Fixture light 3 enabled',
       're-enable uses authoritative unknown estimates');
     await clickCommand(availability(), 'devices/test-c/enabled', {enabled: false});
     rows[2].enabled = false;
@@ -333,7 +358,8 @@
     assert(byline('test-d') === 'Power unknown', 'unknown estimate stays unknown during job');
     await terminal({status: 'radio_error', devices: [{status: 'radio_error', radioOutcome: 'uncertain'}]}, 'failed');
     assert(warning().includes('Transmission uncertain') && byline('test-d') === 'Power unknown' &&
-      !get('warning').hidden, 'uncertain RF, no fabricated estimate');
+      !get('warning').hidden && get('scene-message').textContent !== 'Fixture light 4 · On',
+    'uncertain RF, no fabricated estimate or success notice');
     get('dismiss').click();
     assert(get('warning').hidden, 'warning can be dismissed');
     await clickCommand(select('#master button:last-child'), 'master/power', {power: 'off'});
@@ -406,14 +432,18 @@
     async function startResync(node, kind, id) {
       const start = posts.length;
       node.click();
-      assert(modal.open && posts.length === start && form.elements.kind.value === 'full', 'Resync opens with no mutation');
+      assert(modal.open && posts.length === start && form.elements.kind.value === 'full' &&
+        node.classList.contains('open'), 'Resync opens with no mutation');
       form.elements.kind.value = kind;
       form.dispatchEvent(new Event('change'));
       pendingPoll = null;
       get('resync-confirm').click();
       get('resync-confirm').click();
       await waitForPoll();
-      assert(posts.length === start && node.getAttribute('aria-busy') === 'true', 'lock and fresh snapshot before dispatch');
+      assert(posts.length === start && node.getAttribute('aria-busy') === 'true' &&
+        getComputedStyle(node.querySelector('.spinner')).display !== 'none' &&
+        getComputedStyle(node.querySelector('.command-label')).visibility === 'hidden',
+      'lock and fresh snapshot before dispatch');
       await refresh();
       assert(posts.length === start + 1 && posts.at(-1).path === `/api/v1/devices/${id}/calibrations` &&
         posts.at(-1).body.kind === kind, 'one deliberate calibration POST');
@@ -422,14 +452,17 @@
     global().focus({preventScroll: true});
     const modalScroll = scrollY;
     global().click();
-    assert(get('resync-summary').textContent === '1 light included · 5 excluded' &&
-      modal.getBoundingClientRect().width <= width && document.activeElement === form.elements.kind[1],
-    'global eligibility, responsive modal, default focus');
+    assert(get('resync-description').textContent.includes('(1 light included · 5 excluded)') &&
+      modal.getBoundingClientRect().width <= width && document.activeElement === get('resync-title') &&
+      form.elements.kind.value === 'full',
+    'global eligibility, responsive modal, heading focus');
     const closed = new Promise(resolve => modal.addEventListener('close', resolve, {once: true}));
     get('resync-cancel').click();
     await closed;
     assert(!modal.open && posts.length === beforeModal && document.activeElement === global() &&
-      scrollY === modalScroll, 'cancel preserves focus and position without dispatch');
+      scrollY === modalScroll && get('resync-description').textContent.startsWith('Reset brightness') &&
+      global().querySelector('.command-slot svg') && !global().classList.contains('open'),
+    'cancel preserves focus and position without dispatch');
     for (const dismiss of [
       () => get('resync-close').click(),
       () => modal.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})),
@@ -447,7 +480,7 @@
     }
     await startResync(individual(), 'brightness', 'test-a');
     await terminal(done('test-a'));
-    assert(get('scene-message').textContent === '1 light resynced', 'individual Resync completion');
+    assert(get('scene-message').textContent === `${devices[0].name} resynced`, 'individual Resync completion');
     rows[1].power = binary('on');
     rows[3].power = binary(null);
     await refresh();

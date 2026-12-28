@@ -111,7 +111,7 @@ IDs, names of fields, and enum values are literal case-sensitive ASCII with no e
 6. **4C.4 — read-only dashboard:** [Complete for the owner-tested scope](handoff.md#4c4-owner-closeout).
 7. **4C.5A — live power and scenes:** [Complete for the owner-tested scope](handoff.md#4c5a-owner-closeout).
 8. **4C.5B — lighting levels and availability:** [Owner-tested scope](handoff.md#4c5b-owner-closeout).
-9. **4C.5C — Resync and dashboard refinement:** [Implemented for independent review](handoff.md#milestone-4c5c--resync-and-dashboard-refinement). Night light is removed from the dashboard only. No OTA or internet exposure.
+9. **4C.5C — Resync and dashboard refinement:** [Owner-tested scope](handoff.md#4c5c-owner-closeout), with a [UI polish follow-up](handoff.md#4c5c-ui-polish-follow-up) ready for review. Night light is removed from the dashboard only. No OTA or internet exposure.
 
 ## Dashboard delivery
 

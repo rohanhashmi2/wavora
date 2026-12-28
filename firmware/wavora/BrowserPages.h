@@ -14,7 +14,7 @@ namespace web {
   "display:grid;place-items:center;font:1rem/1.4 system-ui;background:var(--background);color:var(--text)}" \
   "main{inline-size:100%;max-inline-size:28rem;min-inline-size:0;padding:clamp(24px,6vw,32px);" \
   "background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);text-align:center}" \
-  "h1{margin:0;font-size:2rem;line-height:1.15}.subtitle{margin:8px 0 0;color:var(--text);font-weight:600}" \
+  "h1{margin:0;font-size:2rem;line-height:1.15;color:var(--accent)}.subtitle{margin:4px 0 0;color:var(--text);font-weight:600}" \
   "p{margin:12px 0 0;color:var(--muted)}" \
   ".notice{margin-block-start:12px;color:var(--muted);font-size:.8125rem;text-align:center}" \
   "form{text-align:start;margin:24px 0 0}.field+.field{margin-block-start:12px}" \
