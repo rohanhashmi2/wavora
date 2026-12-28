@@ -10,7 +10,7 @@ import tarfile
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
-BASELINE = "d05f31a"
+BASELINE = "web-probe-baseline"
 SKETCH = "firmware/wavora"
 MODES = {"baseline": 0, "http": 1, "https": 2}
 RF_STUB = """#include "RfTransmitter.h"

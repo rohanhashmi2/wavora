@@ -1,6 +1,6 @@
 # Isolated ESP32 web resource probe
 
-This tool stages a fixed reference firmware revision (`d05f31a`) in a new directory outside the repository. Open only the staged sketch for this experiment. Nothing in `firmware/wavora` is edited, the partition scheme stays at the board default, and mDNS continues to publish only the existing hostname. The probe never submits lighting requests; deliberate tests of real RF still use USB Serial and the original single worker.
+This tool stages a fixed reference firmware revision (`web-probe-baseline`) in a new directory outside the repository. Open only the staged sketch for this experiment. Nothing in `firmware/wavora` is edited, the partition scheme stays at the board default, and mDNS continues to publish only the existing hostname. The probe never submits lighting requests; deliberate tests of real RF still use USB Serial and the original single worker.
 
 ## Stage and Verify
 
