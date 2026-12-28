@@ -31,7 +31,7 @@
     enabled: true, // deliberately different: the newer snapshot governs
     capabilities: {power: true, relativeBrightness: true, relativeTemperature: true,
       nightMode: i !== 2, temperatureCycle: 'native', temperaturePresetsKelvin: []},
-    nativeRanges: {brightness: {min: 0, max: 6}, temperature: {min: 0, max: i === 0 ? 10 : 6}}
+    nativeRanges: {brightness: {min: 0, max: i === 4 ? 10 : 6}, temperature: {min: 0, max: i === 0 ? 10 : 6}}
   }));
   const scenes = ['Cozy', 'Movie', 'Gaming', 'Hangout', 'Late Night', 'Ambient'].map(name => ({
     id: name.toLowerCase().replace(' ', '-'), name, targets: [{deviceId: 'test-a', power: 'on', brightnessPercent: 50},
@@ -109,7 +109,8 @@
             row.temperature = power === 'on' && target ? level(Math.round(temperature * ranges.temperature.max / 100),
               temperature) : level(null, null);
           }
-          if (body.dimension && path.endsWith(`/${row.id}/targets`)) {
+          if (body.dimension && (path.endsWith(`/${row.id}/targets`) ||
+              (path === '/api/v1/targets' && body.deviceIds?.includes(row.id)))) {
             const count = ranges[body.dimension].max;
             const native = Math.round(body.percent * count / 100);
             row[body.dimension] = level(native, Math.round(native * 100 / count));
@@ -119,8 +120,9 @@
             row.temperature = level(Math.round(temperature * ranges.temperature.max / 100), temperature);
           }
           if (['brighter', 'dimmer'].includes(power) && row.brightness.native !== null) {
-            const native = Math.max(0, Math.min(6, row.brightness.native + (power === 'brighter' ? 1 : -1)));
-            row.brightness = level(native, Math.round(native * 100 / 6));
+            const max = ranges.brightness.max;
+            const native = Math.max(0, Math.min(max, row.brightness.native + (power === 'brighter' ? 1 : -1)));
+            row.brightness = level(native, Math.round(native * 100 / max));
           }
           if (body.kind && path.endsWith(`/${row.id}/calibrations`)) {
             row.mode = binary('normal');
@@ -225,10 +227,15 @@
       night.querySelector('.resync-copy p').textContent === 'Resync required',
       'Night light UI removed, normal controls interlocked');
     assert(select('.master h3').textContent === 'Power' &&
+      all('.master h3').some(node => node.textContent.startsWith('Brightness')) &&
       get('scenes-heading').nextElementSibling.textContent === 'Set the atmosphere.' &&
       !get('preference-hint').hidden && get('preference-hint').textContent.includes('Resync required') &&
       card('test-a').querySelector('.resync-copy p').textContent === 'Recalibrate lighting levels.',
     'headings, scene byline, master hint and individual Resync copy');
+    assert(get('master-brightness').querySelector('[data-command=master-brighter]').disabled &&
+      get('master-brightness').querySelector('[data-command=master-dimmer]').disabled &&
+      get('master-brightness').querySelector('input[type=range]').disabled,
+    'unknown on-light levels block master brightness');
     assert(!select('.scene-preview') && get('scene-toggle').hidden &&
       getComputedStyle(select('.details-label')).position !== 'absolute' &&
       select('.details-label').textContent === 'Details',
@@ -334,6 +341,162 @@
     await terminal();
     assert(pressed('preference')[0] === 'Warm' &&
       get('scene-message').textContent === 'Temperature preference updated', 'global preference follows hub');
+    dismissSceneNotice();
+    const masterSlider = () => get('master-brightness').querySelector('input[type=range]');
+    const masterStep = action => get('master-brightness').querySelector(`[data-command=master-${action}]`);
+    assert(masterSlider().value === '67' && get('master-brightness-state').hidden &&
+      !masterStep('brighter').disabled && !masterStep('dimmer').disabled &&
+      get('master-brightness').getBoundingClientRect().width <= select('.master').getBoundingClientRect().width &&
+      app.scrollWidth === app.clientWidth, 'master brightness uses the single eligible estimate');
+    masterSlider().focus({preventScroll: true});
+    const beforeMasterDrag = posts.length;
+    masterSlider().dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+    masterSlider().value = '40';
+    masterSlider().dispatchEvent(new Event('input', {bubbles: true}));
+    await refresh();
+    assert(posts.length === beforeMasterDrag && masterSlider().value === '40', 'master drag stays local until commit');
+    await clickCommand(masterSlider(), 'targets', {dimension: 'brightness', percent: 50, deviceIds: ['test-a']},
+      () => { masterSlider().value = '50'; masterSlider().dispatchEvent(new Event('change', {bubbles: true})); });
+    assert(masterSlider().value === '67' && byline('test-a') === '67% · Warm' &&
+      masterStep('dimmer').getAttribute('aria-busy') === 'true', 'master slider commit is absolute and directional');
+    rows[0].brightness = level(3, 50);
+    rows[0].power = binary('on');
+    await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}]});
+    assert(masterSlider().value === '50' && byline('test-a') === '50% · Warm' &&
+      get('scene-message').textContent === 'Brightness updated', 'absolute master brightness refreshes estimates');
+    dismissSceneNotice();
+    const unchangedMaster = posts.length;
+    masterSlider().dispatchEvent(new Event('change'));
+    assert(posts.length === unchangedMaster && get('scene-notice').hidden, 'unchanged master commit is a no-op');
+    await clickCommand(masterSlider(), 'targets', {dimension: 'brightness', percent: 0, deviceIds: ['test-a']},
+      () => { masterSlider().value = '0'; masterSlider().dispatchEvent(new Event('change', {bubbles: true})); });
+    rows[0].brightness = level(0, 0);
+    await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}]});
+    assert(byline('test-a') === '0% · Warm' && power('test-a').textContent === 'On' &&
+      masterStep('dimmer').disabled && !masterStep('brighter').disabled,
+    'zero percent stays on and disables the dimmer endpoint');
+    dismissSceneNotice();
+    rows[4].power = binary('on');
+    rows[4].mode = binary('normal');
+    rows[4].brightness = level(2, 20);
+    rows[4].temperature = level(0, 0);
+    await refresh();
+    assert(!get('master-brightness-state').hidden && get('master-brightness-state').textContent === 'Mixed' &&
+      masterSlider().getAttribute('aria-label') === 'Master brightness, mixed' &&
+      masterSlider().value === '10', 'mixed master brightness uses the included average');
+    const beforeMixed = posts.length;
+    pendingPoll = null;
+    masterSlider().value = '50';
+    masterSlider().dispatchEvent(new Event('change', {bubbles: true}));
+    assert(posts.length === beforeMixed && status().includes('Submitting') &&
+      masterStep('brighter').getAttribute('aria-busy') === 'true' &&
+      masterStep('dimmer').getAttribute('aria-busy') === 'true',
+    'mixed slider commit uses a direction-neutral loader');
+    await waitForPoll();
+    assert(posts.length === beforeMixed + 1 && posts.at(-1).path === '/api/v1/targets' &&
+      JSON.stringify(posts.at(-1).body) === JSON.stringify({dimension: 'brightness', percent: 50, deviceIds: ['test-a', 'test-e']}),
+    'mixed commit still sends one common target');
+    rows[0].brightness = level(3, 50);
+    rows[4].brightness = level(5, 50);
+    await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}, {deviceId: 'test-e', status: 'completed'}]});
+    assert(get('master-brightness-state').hidden && masterSlider().value === '50' &&
+      get('scene-message').textContent === 'Brightness updated', 'common target clears mixed state');
+    dismissSceneNotice();
+    const beforeRelative = posts.length;
+    masterStep('brighter').focus({preventScroll: true});
+    const relativeScroll = scrollY;
+    pendingPoll = null;
+    masterStep('brighter').click();
+    assert(status().includes('Submitting') && masterStep('brighter').getAttribute('aria-busy') === 'true',
+      'relative master step locks and shows its own loader');
+    await waitForPoll();
+    await refresh();
+    assert(posts.length === beforeRelative + 1 && posts.at(-1).path === '/api/v1/devices/test-a/actions' &&
+      posts.at(-1).body.action === 'brighter', 'relative master starts with the first eligible light');
+    rows[0].brightness = level(4, 67);
+    await terminal({status: 'sent', devices: [{deviceId: 'test-a', status: 'sent'}]});
+    await refresh();
+    assert(posts.length === beforeRelative + 2 && posts.at(-1).path === '/api/v1/devices/test-e/actions' &&
+      posts.at(-1).body.action === 'brighter' && masterStep('brighter').getAttribute('aria-busy') === 'true',
+    'relative master continues sequentially after refresh');
+    rows[4].brightness = level(6, 60);
+    await terminal({status: 'sent', devices: [{deviceId: 'test-e', status: 'sent'}]});
+    assert(byline('test-a') === '67% · Warm' && byline('test-e') === '60% · Warm' &&
+      !get('master-brightness-state').hidden, 'relative steps keep each light on its native range');
+    assert(get('scene-message').textContent === 'Brightness updated' &&
+      document.activeElement === masterStep('brighter') && scrollY === relativeScroll,
+    'relative master success preserves focus and scroll');
+    dismissSceneNotice();
+    postOutcome = 'queue_full';
+    pendingPoll = null;
+    masterStep('brighter').click();
+    await waitForPoll();
+    await refresh();
+    assert(warning().includes('Queue full · Not submitted'), 'relative submission failure stays visible');
+    postOutcome = null;
+    get('dismiss').click();
+    const beforeRelativeRetry = posts.length;
+    pendingPoll = null;
+    masterStep('brighter').click();
+    assert(status().includes('Submitting') && masterStep('brighter').getAttribute('aria-busy') === 'true',
+      'new relative click starts a fresh sequence');
+    await waitForPoll();
+    assert(posts.length === beforeRelativeRetry, 'fresh relative sequence waits for a new snapshot');
+    await refresh();
+    assert(posts.length === beforeRelativeRetry + 1 && posts.at(-1).path === '/api/v1/devices/test-a/actions' &&
+      posts.at(-1).body.action === 'brighter', 'new relative click restarts from the first eligible light');
+    rows[0].brightness = level(5, 83);
+    await terminal({status: 'sent', devices: [{deviceId: 'test-a', status: 'sent'}]});
+    await refresh();
+    rows[4].brightness = level(7, 70);
+    await terminal({status: 'sent', devices: [{deviceId: 'test-e', status: 'sent'}]});
+    dismissSceneNotice();
+    rows[0].brightness = level(4, 67);
+    rows[4].brightness = level(6, 60);
+    await refresh();
+    const beforePartial = posts.length;
+    pendingPoll = null;
+    masterStep('dimmer').click();
+    await waitForPoll();
+    await refresh();
+    assert(posts.at(-1).path === '/api/v1/devices/test-a/actions' && posts.at(-1).body.action === 'dimmer',
+      'relative decrease starts without a common target');
+    rows[0].brightness = level(3, 50);
+    await terminal({status: 'sent', devices: [{deviceId: 'test-a', status: 'sent'}]});
+    await refresh();
+    await terminal({status: 'command_failed', devices: [
+      {deviceId: 'test-e', status: 'command_failed', execution: {radioOutcome: 'uncertain'}}]}, 'failed');
+    await refresh();
+    assert(posts.length === beforePartial + 2 && warning().includes('1 of 2 completed') &&
+      warning().includes('Not retried') && get('scene-notice').hidden,
+    'partial relative failure stops without success or replay');
+    get('dismiss').click();
+    rows[4].power = binary('off');
+    rows[4].mode = binary(null);
+    rows[4].brightness = level(null, null);
+    rows[0].brightness = level(3, 50);
+    await refresh();
+    rows[0].brightness = level(null, null);
+    await refresh();
+    assert(masterStep('brighter').disabled && masterStep('dimmer').disabled && !masterSlider() &&
+      !get('preference-hint').hidden, 'unknown brightness blocks master brightness');
+    rows[0].brightness = level(3, 50);
+    await refresh();
+    const beforeMasterReboot = posts.length;
+    pendingPoll = null;
+    masterStep('brighter').click();
+    await waitForPoll();
+    await refresh();
+    assert(posts.length === beforeMasterReboot + 1, 'relative master posts the first light before reboot');
+    rows[0].brightness = level(4, 67);
+    state.bootId = '2123456789abcdef';
+    await terminal({status: 'sent', devices: [{deviceId: 'test-a', status: 'sent'}]});
+    assert(posts.length === beforeMasterReboot + 1 && warning().includes('Hub restarted') &&
+      warning().includes('Remaining lights not submitted'), 'reboot stops remaining relative steps');
+    get('dismiss').click();
+    state.bootId = '0123456789abcdef';
+    rows[0].brightness = level(3, 50);
+    await refresh();
     get('view-toggle').click();
     const availability = () => select('.setting[data-device-id=test-c] .availability');
     await clickCommand(availability(), 'devices/test-c/enabled', {enabled: true});
@@ -413,6 +576,19 @@
     rows[0].brightness = level(2, 33);
     await refresh();
     assert(!select('.scene-activate').classList.contains('selected'), 'target change clears scene');
+    await clickCommand(select('.scene-activate'), 'scenes/cozy/activate', {});
+    rows[0].brightness = level(3, 50);
+    await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}, {deviceId: 'test-c', status: 'disabled'}]});
+    dismissSceneNotice();
+    await clickCommand(masterSlider(), 'targets', {dimension: 'brightness', percent: 67, deviceIds: ['test-a']},
+      () => { masterSlider().value = '67'; masterSlider().dispatchEvent(new Event('change', {bubbles: true})); });
+    rows[0].brightness = level(4, 67);
+    await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}]});
+    assert(!select('.scene-activate').classList.contains('selected') && get('scene-toggle').hidden,
+      'master brightness clears unsupported scene selection');
+    dismissSceneNotice();
+    rows[0].brightness = level(3, 50);
+    await refresh();
     await clickCommand(select('.scene-activate'), 'scenes/cozy/activate', {});
     rows[0].brightness = level(3, 50);
     await terminal({status: 'completed', devices: [{deviceId: 'test-a', status: 'completed'}, {deviceId: 'test-c', status: 'disabled'}]});
@@ -531,6 +707,10 @@
     rows.forEach(row => { if (row.enabled) row.power = binary('off'); });
     await refresh();
     assert(pressed('master')[0] === 'All off', 'all enabled estimated off');
+    assert(get('master-brightness').querySelector('[data-command=master-brighter]').disabled &&
+      get('master-brightness').querySelector('[data-command=master-dimmer]').disabled &&
+      !get('master-brightness').querySelector('input[type=range]'),
+    'no eligible lights disable master brightness');
     rows.forEach(row => { row.enabled = false; });
     await refresh();
     assert(get('light-count').textContent === 'No enabled lights' && pressed('master').length === 0 &&

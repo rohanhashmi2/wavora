@@ -95,7 +95,9 @@ constexpr char kDashboardScript[] = R"JS(
     for (const [node, key, indicator = node] of controls) {
       if (command) node.setAttribute('aria-disabled', 'true');
       else node.removeAttribute('aria-disabled');
-      if (command?.key === key) {
+      const mixedBusy = command?.key === 'master-brightness-mixed' &&
+        (key === 'master-brighter' || key === 'master-dimmer');
+      if (command?.key === key || mixedBusy) {
         node.setAttribute('aria-busy', 'true');
         indicator.setAttribute('aria-busy', 'true');
       } else {
@@ -497,6 +499,120 @@ constexpr char kDashboardScript[] = R"JS(
           normalLevel(device, 'brightness'));
     });
   }
+  function brightnessKnown(device) {
+    const native = device?.estimate?.brightness?.native;
+    const range = device?.nativeRanges?.brightness;
+    return Number.isInteger(native) && range && native >= range.min && native <= range.max;
+  }
+  function brightnessEligible(device) {
+    return device?.enabled === true && device.power === 'on' && device.mode === 'normal' &&
+      device.capabilities.relativeBrightness && device.brightness !== null && brightnessKnown(device);
+  }
+  function brightnessBlocked() {
+    return (latest?.catalog.devices ?? []).some(entry => {
+      const device = currentDevice(entry.id);
+      return device?.enabled === true && device.power === 'on' && !brightnessEligible(device);
+    });
+  }
+  function brightnessIds() {
+    return (latest?.catalog.devices ?? []).filter(entry => brightnessEligible(currentDevice(entry.id)))
+      .map(entry => entry.id);
+  }
+  function canStepBrightness(device, action) {
+    if (!brightnessEligible(device)) return false;
+    const native = device.estimate.brightness.native;
+    const {min, max} = device.nativeRanges.brightness;
+    return action === 'brighter' ? native < max : native > min;
+  }
+  function brightnessStepIds(action) {
+    return brightnessIds().filter(id => canStepBrightness(currentDevice(id), action));
+  }
+  function masterBrightnessView() {
+    const ids = brightnessIds();
+    const percents = ids.map(id => currentDevice(id).brightness);
+    const mixed = percents.length > 1 && percents.some(value => value !== percents[0]);
+    const display = !percents.length ? null : mixed
+      ? Math.round(percents.reduce((sum, value) => sum + value, 0) / percents.length) : percents[0];
+    return {ids, mixed, display, blocked: brightnessBlocked()};
+  }
+  function masterBrightnessUnchanged(percent, ids) {
+    return ids.every(id => {
+      const device = currentDevice(id);
+      return device.estimate.brightness.native === nativeTarget(percent, device.nativeRanges.brightness);
+    });
+  }
+  function renderMasterBrightness(ready) {
+    const view = masterBrightnessView();
+    const allowed = ready && !view.blocked && view.ids.length > 0;
+    get('master-brightness-state').hidden = !view.mixed;
+    const dim = button(undefined, 'step'), bright = button(undefined, 'step');
+    dim.setAttribute('aria-label', 'Dim included lights');
+    bright.setAttribute('aria-label', 'Brighten included lights');
+    for (const [node, action] of [[dim, 'dimmer'], [bright, 'brighter']]) {
+      const slot = element('span', 'command-slot');
+      const glyph = icon(action === 'dimmer' ? 'minus' : 'plus');
+      glyph.classList.add('command-label');
+      slot.append(glyph, spinner());
+      node.append(slot);
+      const ids = brightnessStepIds(action);
+      bind(node, {key: `master-${action}`, deviceIds: ids, action, label: node.getAttribute('aria-label'),
+        success: 'Brightness updated',
+        guard: () => !brightnessBlocked() && ids.every(id => brightnessEligible(currentDevice(id)))},
+      allowed && ids.length > 0, intent => submit({...intent, sequence: {ids: intent.deviceIds.slice(),
+        action: intent.action, boot: latest.state.bootId, completed: 0, sent: 0, checkedAt: 0}}));
+    }
+    const slider = view.display === null ? element('span', 'range-unknown') : element('input');
+    if (view.display !== null) {
+      slider.type = 'range';
+      slider.min = 0;
+      slider.max = 100;
+      slider.step = 1;
+      slider.value = view.display;
+      slider.disabled = !allowed;
+      slider.style.setProperty('--p', `${view.display}%`);
+      slider.setAttribute('aria-label', view.mixed ? 'Master brightness, mixed' : 'Master brightness');
+      if (view.mixed) slider.setAttribute('aria-valuetext', `Mixed, slider at ${view.display}%`);
+      slider.dataset.command = 'master-brightness';
+      controls.push([slider, 'master-brightness']);
+      const reset = () => {
+        slider.value = view.display;
+        slider.style.setProperty('--p', `${view.display}%`);
+      };
+      slider.addEventListener('pointerdown', event => {
+        if (command) event.preventDefault();
+        else editingSlider = {slider, release};
+      });
+      const release = () => requestAnimationFrame(() => {
+        if (editingSlider?.slider === slider) { editingSlider = null; reset(); render(); }
+      });
+      slider.addEventListener('lostpointercapture', release);
+      slider.addEventListener('blur', release);
+      slider.addEventListener('keydown', event => {
+        if ((command || event.repeat) && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End',
+          'PageUp', 'PageDown'].includes(event.key)) event.preventDefault();
+      });
+      slider.addEventListener('input', () => {
+        if (command) reset();
+        else slider.style.setProperty('--p', `${slider.valueAsNumber}%`);
+      });
+      slider.addEventListener('change', () => {
+        const percent = slider.valueAsNumber;
+        if (editingSlider?.slider === slider) editingSlider = null;
+        reset();
+        const current = masterBrightnessView();
+        if (!command && !slider.disabled && !current.blocked && current.ids.length &&
+            !masterBrightnessUnchanged(percent, current.ids)) {
+          const key = current.mixed ? 'master-brightness-mixed' :
+            percent > current.display ? 'master-brighter' : 'master-dimmer';
+          submit({key, path: 'targets', deviceIds: current.ids, label: 'Master brightness',
+            success: 'Brightness updated', body: {dimension: 'brightness', percent, deviceIds: current.ids},
+            guard: () => !brightnessBlocked() && current.ids.every(id => brightnessEligible(currentDevice(id)))});
+        }
+        render();
+      });
+    }
+    get('master-brightness').replaceChildren(dim, slider, bright);
+  }
   function render() {
     const {catalog, state, scenes} = latest ?? {};
     const fresh = notice === '';
@@ -567,7 +683,9 @@ constexpr char kDashboardScript[] = R"JS(
       settingsReady && preferenceReady(index));
       return node;
     }));
-    get('preference-hint').hidden = !settingsReady || temperatures.every((_, index) => preferenceReady(index));
+    renderMasterBrightness(ready);
+    get('preference-hint').hidden = !settingsReady ||
+      (temperatures.every((_, index) => preferenceReady(index)) && !brightnessBlocked());
     get('lights').replaceChildren(...devices.map(device => card(device, ready)));
     get('availability').replaceChildren(...devices.map(device => availability(device, settingsReady)));
     renderScenes(scenes?.scenes ?? [], devices, ready);
@@ -679,9 +797,10 @@ constexpr char kDashboardScript[] = R"JS(
         clearScene();
         if (dialog.open) dialog.close();
         controls = [];
-        for (const id of ['global-resync', 'master', 'preference', 'scenes', 'scene-targets', 'lights', 'availability']) {
+        for (const id of ['global-resync', 'master', 'preference', 'master-brightness', 'scenes', 'scene-targets', 'lights', 'availability']) {
           get(id).replaceChildren();
         }
+        get('master-brightness-state').hidden = true;
         get('warning').hidden = true;
         notice = 'Session expired · Returning to sign-in…';
         render();
@@ -708,10 +827,12 @@ constexpr char kDashboardScript[] = R"JS(
   }
   function finish(message) {
     command.done = true;
+    if (message) command.ok = false;
     commandStatus = message ? '' : `${command.label} · Refreshing state…`;
     if (message) {
       get('warning').hidden = false;
-      const progress = command.resync ? `${command.resync.completed} of ${command.resync.ids.length} completed · ` : '';
+      const batch = command.resync ?? command.sequence;
+      const progress = batch ? `${batch.completed} of ${batch.ids.length} completed · ` : '';
       get('warning-message').textContent = `${command.label} · ${progress}${message}`;
     }
   }
@@ -727,6 +848,34 @@ constexpr char kDashboardScript[] = R"JS(
       }
       command.path = `devices/${encodeURIComponent(id)}/calibrations`;
       command.body = {kind};
+    }
+    if (command.sequence) {
+      const batch = command.sequence;
+      if (Date.now() - batch.checkedAt > 8000 || latest.state.bootId !== batch.boot || brightnessBlocked()) {
+        finish('Hub state changed · Remaining lights not submitted.');
+        return;
+      }
+      while (batch.completed < batch.ids.length) {
+        const id = batch.ids[batch.completed];
+        const device = currentDevice(id);
+        if (!brightnessEligible(device) || !canSubmit([id])) {
+          finish('Hub state changed · Remaining lights not submitted.');
+          return;
+        }
+        if (!canStepBrightness(device, batch.action)) {
+          batch.completed++;
+          continue;
+        }
+        command.path = `devices/${encodeURIComponent(id)}/actions`;
+        command.body = {action: batch.action};
+        command.deviceIds = [id];
+        break;
+      }
+      if (batch.completed === batch.ids.length) {
+        command.ok = batch.sent > 0;
+        finish();
+        return;
+      }
     }
     if (!canSubmit(command.deviceIds, command.settings) || (command.guard && !command.guard())) {
       finish('Not submitted: lighting prerequisites or queue availability changed.');
@@ -746,7 +895,8 @@ constexpr char kDashboardScript[] = R"JS(
           'Idempotency-Key': key}, body: JSON.stringify(command.body)
       });
       if (response.ok && /^(?!0{16}-)[0-9a-f]{16}-(?!0{8}$)[0-9a-f]{8}$/.test(response.body.id)) {
-        if (command.resync && !response.body.id.startsWith(`${command.resync.boot}-`)) {
+        const boot = command.resync?.boot ?? command.sequence?.boot;
+        if (boot && !response.body.id.startsWith(`${boot}-`)) {
           finish('Hub restarted · Outcome unknown · Not retried.');
           return;
         }
@@ -817,6 +967,13 @@ constexpr char kDashboardScript[] = R"JS(
         if (batch.interrupted) { finish('Connection interrupted · Remaining lights not submitted.'); return; }
         batch.advance = true;
       }
+      if (command.sequence) {
+        const batch = command.sequence;
+        if (command.ok) batch.sent++;
+        batch.completed++;
+        if (batch.interrupted) { finish('Connection interrupted · Remaining lights not submitted.'); return; }
+        batch.advance = true;
+      }
       finish();
     }
   }
@@ -827,7 +984,8 @@ constexpr char kDashboardScript[] = R"JS(
     try {
       if (logoutButton.disabled || (document.hidden && !command?.id)) return;
       controller = new AbortController();
-      if (command && !command.done && !command.id && (!command.resync || command.resync.checkedAt)) await admit();
+      if (command && !command.done && !command.id && (!command.resync || command.resync.checkedAt) &&
+          (!command.sequence || command.sequence.checkedAt)) await admit();
       if (command?.id && !command.done) await followJob();
       // A terminal result is read before /state so the snapshot includes that completion.
       const health = await read('health');
@@ -841,8 +999,8 @@ constexpr char kDashboardScript[] = R"JS(
       latest = {catalog, state, scenes, jobs};
       notice = '';
       if (selectedScene && sceneEvidence(selectedScene.id) !== selectedScene.evidence) clearScene();
-      if (command?.resync) {
-        const batch = command.resync;
+      if (command?.resync || command?.sequence) {
+        const batch = command.resync ?? command.sequence;
         if (state.bootId !== batch.boot && (!command.done || batch.advance)) {
           batch.advance = false;
           finish('Hub restarted · Remaining lights not submitted.');
@@ -879,14 +1037,15 @@ constexpr char kDashboardScript[] = R"JS(
       render();
     } catch {
       if (!expired) {
-        if (command?.resync) {
-          command.resync.advance = false;
+        if (command?.resync || command?.sequence) {
+          const batch = command.resync ?? command.sequence;
+          batch.advance = false;
           if (command.id && !command.done) {
-            command.resync.interrupted = true;
+            batch.interrupted = true;
             get('warning').hidden = false;
             get('warning-message').textContent = `${command.label} · Connection interrupted · Remaining lights will not be submitted.`;
           } else if (!command.done) finish('Lighting state unavailable · Remaining lights not submitted.');
-          else if (command.resync.completed) finish('Lighting state unavailable · Remaining lights not submitted.');
+          else if (batch.completed) finish('Lighting state unavailable · Remaining lights not submitted.');
         }
         clearScene();
         if (command?.id && !command.done) commandStatus = `${command.label} · Job status unavailable · Checking again…`;

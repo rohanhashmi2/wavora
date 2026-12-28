@@ -44,6 +44,9 @@ h1,h2,h3,p{margin:0}
 .master{background:var(--surface);border:1px solid var(--stroke);border-radius:12px;padding:17px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .master h3{font-size:15px;font-weight:600;margin:0 0 10px}
 .master .part+.part{padding-left:16px;border-left:1px solid var(--stroke)}
+.master-brightness{grid-column:1/-1;padding-top:16px;border-top:1px solid var(--stroke);min-width:0}
+.master-brightness h3{display:flex;align-items:baseline;gap:8px}
+.mixed-label{font-size:12px;font-weight:550;color:var(--muted)}
 .master-hint{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:0;padding-top:12px;border-top:1px solid var(--stroke);color:var(--muted);font-size:12px;text-align:left}
 .master-hint svg{width:16px;height:16px;color:var(--amber)}
 .segmented{display:flex;gap:5px;min-width:0}
@@ -156,6 +159,7 @@ input[type=range]::-moz-range-thumb{background:var(--amber);width:17px;height:17
   .view{gap:21px}
   .master{grid-template-columns:1fr;padding:14px;gap:13px}
   .master .part+.part{padding:13px 0 0;border-left:0;border-top:1px solid var(--stroke)}
+  .master-brightness{padding-top:13px}
   .scenes{grid-template-columns:repeat(3,minmax(0,1fr))}
   .section-heading h2{font-size:20px}
   .page-heading h2{font-size:24px}
@@ -186,6 +190,7 @@ input[type=range]::-moz-range-thumb{background:var(--amber);width:17px;height:17
     <div class="master">
       <div class="part"><h3>Power</h3><div class="segmented" id="master" aria-label="Master power"></div></div>
       <div class="part"><h3>Temperature preference</h3><div class="segmented" id="preference"></div></div>
+      <div class="master-brightness"><h3>Brightness <span class="mixed-label" id="master-brightness-state" hidden>Average</span></h3><div class="range-row" id="master-brightness"></div></div>
       <p class="master-hint" id="preference-hint" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>Resync required</span></p>
     </div>
     <section class="section">

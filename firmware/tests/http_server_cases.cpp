@@ -241,6 +241,8 @@ void assertAuth(const std::string& scenario) {
     expectReply(signedIn, "200 OK");
     assert(signedIn.body.find("id=\"resync-dialog\"") != std::string::npos);
     assert(signedIn.body.find("id=\"scene-details\"") != std::string::npos);
+    assert(signedIn.body.find("id=\"master-brightness\"") != std::string::npos);
+    assert(signedIn.body.find(">Brightness <") != std::string::npos);
     assert(signedIn.body.find("Night light") == std::string::npos);
     assert(signedIn.body.find("id=\"initial-status\" role=\"status\">Loading dashboard") != std::string::npos);
     assert(signedIn.body.find("<h1 class=\"brand\">Wavora</h1>") != std::string::npos);
