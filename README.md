@@ -4,6 +4,13 @@
 
 Wavora is a local-first lighting controller that unifies independently controlled RF lights in a single interface. Built on an ESP32 and a CC1101 radio, it provides browser-based control without modifying the lights or requiring a separate application server or cloud service.
 
+## Dashboard
+
+<p align="center">
+  <img src="docs/images/dashboard-desktop.png" width="65%" alt="Wavora desktop dashboard" />
+  <img src="docs/images/dashboard-mobile.jpg" width="30%" alt="Wavora mobile dashboard" />
+</p>
+
 ## Features
 
 - Responsive desktop and mobile dashboard.
