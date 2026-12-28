@@ -114,7 +114,6 @@
             const count = ranges[body.dimension].max;
             const native = Math.round(body.percent * count / 100);
             row[body.dimension] = level(native, Math.round(native * 100 / count));
-            if (body.dimension === 'temperature') row.brightness = level(null, null);
           }
           if (body.preference && row.power.value === 'on' && row.mode.value === 'normal') {
             row.temperature = level(Math.round(temperature * ranges.temperature.max / 100), temperature);
@@ -331,6 +330,10 @@
     await terminal();
     assert(byline('test-a') === '67% · Neutral' &&
       get('scene-message').textContent === `${devices[0].name} · Neutral`, 'temperature maps through 11-level native range');
+    assert(card('test-a').querySelector('input[type=range]') &&
+      !card('test-a').querySelector('[data-command$=-brighter]').disabled &&
+      !card('test-a').querySelector('[data-command$=-dimmer]').disabled,
+    'brightness controls remain available after temperature');
     assert(all('#preference button').every(button => button.disabled), 'global preflight blocked by Night light/unknown levels');
     rows[1].power = rows[5].power = binary('off');
     await refresh();
@@ -381,7 +384,7 @@
     rows[4].brightness = level(2, 20);
     rows[4].temperature = level(0, 0);
     await refresh();
-    assert(!get('master-brightness-state').hidden && get('master-brightness-state').textContent === 'Mixed' &&
+    assert(!get('master-brightness-state').hidden && get('master-brightness-state').textContent === 'Average' &&
       masterSlider().getAttribute('aria-label') === 'Master brightness, mixed' &&
       masterSlider().value === '10', 'mixed master brightness uses the included average');
     const beforeMixed = posts.length;

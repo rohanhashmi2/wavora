@@ -38,9 +38,16 @@ EstimatedLightingState nextLightingState(EstimatedLightingState prior, const Dev
     case Action::Warmer:
     case Action::Cooler:
       if (caps.relativeTemperature) {
+        const bool knownBrightness = prior.brightness < caps.brightnessLevels;
+        const bool knownTemperature = prior.temperature < caps.temperatureLevels;
         prior.temperature = normal ? step(prior.temperature, caps.temperatureLevels,
                                           action == Action::Cooler) : kUnknownNativeLevel;
-        prior.brightness = kUnknownNativeLevel;
+        // Owner-tested normal-mode relative steps kept the counted dimmer
+        // position. Preserve only a known brightness with a known temperature;
+        // never promote an unknown brightness to a known estimate.
+        if (!(normal && knownBrightness && knownTemperature)) {
+          prior.brightness = kUnknownNativeLevel;
+        }
         // A temperature adjustment exits strip night mode on a lit strip.
         prior.mode = on && (normal || device.id == DeviceId::Light04)
           ? EstimatedMode::Normal : EstimatedMode::Unknown;

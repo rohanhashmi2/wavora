@@ -80,25 +80,44 @@ void relativeLevels(const Device& device) {
     assert(next.brightness == (level == 0 ? 0 : level - 1));
     assert(next.temperature == 2 && next.power == EstimatedPower::On);
   }
+  fixture.brightness = 2;
   for (uint8_t level = 0; level <= lastTemperature; ++level) {
     fixture.temperature = level;
     next = nextLightingState(fixture, device, Action::Cooler, sent);
     assert(next.temperature == (level == lastTemperature ? level : level + 1));
-    assert(next.brightness == kUnknownNativeLevel && next.mode == EstimatedMode::Normal);
+    assert(next.brightness == 2 && next.mode == EstimatedMode::Normal);
     next = nextLightingState(fixture, device, Action::Warmer, sent);
     assert(next.temperature == (level == 0 ? 0 : level - 1));
-    assert(next.brightness == kUnknownNativeLevel && next.power == EstimatedPower::On);
+    assert(next.brightness == 2 && next.power == EstimatedPower::On);
   }
+  fixture.brightness = kUnknownNativeLevel;
+  fixture.temperature = 2;
+  next = nextLightingState(fixture, device, Action::Cooler, sent);
+  assert(next.brightness == kUnknownNativeLevel && next.temperature == 3);
+  next = nextLightingState(fixture, device, Action::Warmer, sent);
+  assert(next.brightness == kUnknownNativeLevel && next.temperature == 1);
+  fixture.brightness = 2;
+  fixture.temperature = kUnknownNativeLevel;
+  next = nextLightingState(fixture, device, Action::Cooler, sent);
+  assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);
   fixture.brightness = lastBrightness + 1;
   fixture.temperature = lastTemperature + 1;
   assert(nextLightingState(fixture, device, Action::Brighter, sent).brightness == kUnknownNativeLevel);
-  assert(nextLightingState(fixture, device, Action::Cooler, sent).temperature == kUnknownNativeLevel);
+  next = nextLightingState(fixture, device, Action::Cooler, sent);
+  assert(next.temperature == kUnknownNativeLevel && next.brightness == kUnknownNativeLevel);
+  fixture.brightness = 2;
+  fixture.temperature = 2;
+  fixture.mode = EstimatedMode::Unknown;
+  next = nextLightingState(fixture, device, Action::Warmer, sent);
+  assert(next.brightness == kUnknownNativeLevel && next.temperature == kUnknownNativeLevel);
+  fixture.mode = EstimatedMode::Normal;
   fixture.power = EstimatedPower::Off;
   fixture.brightness = 2;
   fixture.temperature = 2;
   assert(nextLightingState(fixture, device, Action::Dimmer, sent).brightness == kUnknownNativeLevel);
   next = nextLightingState(fixture, device, Action::Warmer, sent);
   assert(next.power == EstimatedPower::Off && next.temperature == kUnknownNativeLevel);
+  assert(next.brightness == kUnknownNativeLevel);
 }
 
 void modesAndOutcomes(const Device& device) {
@@ -144,5 +163,5 @@ int main() {
     relativeLevels(device);
     modesAndOutcomes(device);
   }
-  std::puts("Lighting state checks passed: registry, four independent estimates, 7/11-level bounds, modes, outcomes");
+  std::puts("Lighting state checks passed: registry, four independent estimates, 7/11-level bounds, preserved normal-mode brightness, modes, outcomes");
 }

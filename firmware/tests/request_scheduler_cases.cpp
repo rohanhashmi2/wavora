@@ -149,6 +149,7 @@ void executionUsesCurrentState() {
   assert(result.outcome.batch()->devices[0].status == BatchDeviceStatus::AlreadyAtTarget && sends.size() == 17);
   result = run(scheduler, service, submit(scheduler, LightingRequest::selectedTargets(selected, temperature, 50)));
   assert(result.outcome.batch()->devices[0].target.sentCount == 3 && service.estimatedState(right)->temperature == 3);
+  assert(service.estimatedState(right)->brightness == 3);
   result = run(scheduler, service, submit(scheduler, LightingRequest::calibration(right, CalibrationKind::BrightnessOnly)));
   assert(result.outcome.execution()->sentCount == 6 && service.estimatedState(right)->brightness == 0);
   result = run(scheduler, service, submit(scheduler, LightingRequest::target(right, temperature, 50)));

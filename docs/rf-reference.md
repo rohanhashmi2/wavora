@@ -91,9 +91,21 @@ The owner made these observations using **2C.3**, not the 3C sequence implementa
 
 - All four lamps clamped at both brightness and temperature endpoints. Each floor lamp has seven levels (six steps); the strip has eleven levels (ten steps).
 - Native temperature cycling exited night mode on all three floor lamps and restored adjustable brightness. A relative temperature adjustment exited night mode on the LED strip.
-- The Spiral lamp was set to minimum brightness at its warm preset and maximum brightness at its cool preset. Revisiting the presets restored their respective brightness. This establishes that the settings cannot be assumed independent under those conditions, not how the lamp stores them. Apply temperature before calibrating or setting brightness.
+- The Spiral lamp was set to minimum brightness at its warm preset and maximum brightness at its cool preset. Revisiting the presets restored their respective brightness. This establishes that the settings cannot be assumed independent under those conditions, not how the lamp stores them. Apply temperature before calibrating or setting brightness after native preset cycling. Ordinary relative Warmer or Cooler commands are a separate case; see the [4C.5E observations](#milestone-4c5e-relative-temperature-observations).
 
-These are observed lamp responses, not acknowledgments or instrument measurements. [3C calibration](architecture.md#individual-calibration-and-target-execution) uses these observations to establish estimated endpoints. In separate [3C functional checks](handoff.md#owner-hardware-verification), the owner reported full calibration in 13 sends for Corner Right and 21 for the LED strip; the strip's 50% brightness target took five steps from the calibrated minimum. The 150 ms command gap worked during those checks. The final 50% brightness and 100% temperature values on all four lamps were Serial estimates, not measured output or evidence of cross-device matching.
+These are observed lamp responses, not acknowledgments or instrument measurements. [3C calibration](architecture.md#individual-calibration-and-target-execution) uses these observations to establish estimated endpoints.
+
+### Milestone 4C.5E relative temperature observations
+
+The owner calibrated each tested lamp, set brightness to 50%, counted visible dimmer steps with the original remote, then repeated calibration and 50% brightness, changed temperature from Warm to Cool with the existing normalized temperature target, and counted dimmer steps again.
+
+- Corner Left: 3 steps before, 3 after.
+- Spiral Lamp: 3 before, 3 after.
+- LED Strip: 5 before, 5 after.
+
+Corner Right was not separately retested. The owner assumes equivalent behavior because it matches Corner Left's model. That assumption is provisional and still needs a hardware check.
+
+These counts support brightness preservation during ordinary relative temperature adjustments under the tested normal-mode conditions. They are not RF acknowledgments, and they do not prove every brightness and temperature combination. Native preset cycling and night-mode transitions remain distinct from ordinary relative Warmer or Cooler commands. In separate [3C functional checks](handoff.md#owner-hardware-verification), the owner reported full calibration in 13 sends for Corner Right and 21 for the LED strip; the strip's 50% brightness target took five steps from the calibrated minimum. The 150 ms command gap worked during those checks. The final 50% brightness and 100% temperature values on all four lamps were Serial estimates, not measured output or evidence of cross-device matching.
 
 ## Diagnostic tools and original firmware
 

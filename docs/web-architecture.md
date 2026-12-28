@@ -112,7 +112,8 @@ IDs, names of fields, and enum values are literal case-sensitive ASCII with no e
 7. **4C.5A — live power and scenes:** [Complete for the owner-tested scope](handoff.md#4c5a-owner-closeout).
 8. **4C.5B — lighting levels and availability:** [Owner-tested scope](handoff.md#4c5b-owner-closeout).
 9. **4C.5C — Resync and dashboard refinement:** [Owner-tested scope](handoff.md#4c5c-owner-closeout), with a [UI polish follow-up](handoff.md#4c5c-ui-polish-follow-up) ready for review. Night light is removed from the dashboard only. No OTA or internet exposure.
-10. **4C.5D — Master brightness controls:** ready for independent review. Absolute master brightness reuses `POST /api/v1/targets`. Relative master +/- sequences existing per-device actions. No new firmware endpoint.
+10. **4C.5D — Master brightness controls:** [Owner-tested scope](handoff.md#4c5d-owner-closeout). Absolute master brightness reuses `POST /api/v1/targets`. Relative master +/- sequences existing per-device actions. No new firmware endpoint.
+11. **4C.5E — Preserve brightness estimates during normal-mode relative temperature changes:** ready for independent review. Firmware state estimation keeps a known brightness after ordinary Warmer or Cooler commands in established normal mode. Dashboard reads continue to use `/state`; no frontend estimate workaround was added.
 
 ## Dashboard delivery
 
