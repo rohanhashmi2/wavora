@@ -1,11 +1,11 @@
 # Approved architecture and milestones
 
-Wavora will be a standalone application hosted by the existing ESP32/CC1101 controller. The standalone web and API features are approved direction, not implemented code. Keep the existing Arduino toolchain; PlatformIO may be adopted only after proving compatible RadioLib 8.0.0 / Arduino ESP32 4.0.0 builds and RF parity.
+Wavora is a standalone application hosted by the existing ESP32/CC1101 controller. The authenticated dashboard reads lighting estimates and submits power, fixed scenes, lighting levels, temperature preference, device availability and explicitly confirmed Resync. Keep the existing Arduino toolchain; PlatformIO may be adopted only after proving compatible RadioLib 8.0.0 / Arduino ESP32 4.0.0 builds and RF parity.
 
 ## Standalone runtime
-- Build the frontend with React, Vite, strict TypeScript, and Tailwind. The ESP32 serves the compiled static assets and an embedded C++ REST API from the same origin. The browser uses relative API URLs; no reverse proxy, separate server, or cross-origin setup is required.
-- Use LittleFS as the proposed web asset storage and ESP32 NVS (via Preferences) for small persistent configuration. USB is the initial firmware update path; OTA is not part of this phase.
-- Use `http://wavora.local` for V1 on the owner's trusted LAN via mDNS. The ESP32's LAN IP remains a diagnostic fallback, not an additional authenticated origin by default. A phone or computer can open the future web UI in a browser, with no separate application server, cloud, or database at runtime. Development machines are for building, USB updates and owner provisioning.
+- Use vanilla HTML, CSS and JavaScript. The Arduino sketch embeds the assets as immutable strings and serves them alongside the C++ REST API from the same origin. No separate frontend build, package manager or asset partition is required.
+- NVS stores small persistent configuration separately from assets. USB remains the firmware update path; OTA is not part of this phase.
+- Use `http://wavora.local` for V1 on the owner's trusted LAN via mDNS. The ESP32's LAN IP remains a diagnostic fallback, not an additional authenticated origin. A phone or computer can open the dashboard in a browser, with no separate application server, cloud, or database at runtime.
 
 ## Target repository
 ```text
@@ -21,12 +21,11 @@ wavora/
     handoff.md
   firmware/
     legacy/            # actual verified controller snapshot
-    wavora/            # modular Arduino firmware
+    wavora/            # modular Arduino firmware and embedded frontend assets
     tests/             # host-side firmware checks
   tools/
     frequency-scanner/ # actual working .ino + matching parent directory
     pulse-capture/     # actual working .ino + matching parent directory
-  web/                 # React/Vite frontend source (later)
   .github/workflows/   # CI as commands become real
 ```
 
@@ -34,8 +33,8 @@ wavora/
 - Firmware: radio driver, protocol encoder, device/command registry, serialized TX service, and Serial adapter. Separate pure frame logic from RMT symbol conversion and hardware functions so native tests can inspect frame construction. Retain the proven five repetitions, frequencies, output power, pins, gaps, and 10 ms guard. GPIO4 is handed to RMT only after that guard; a failed `rmtInit()` or `rmtDeinit()` latches TX off without further GPIO operations.
 - Device configuration: stable IDs and RF bindings live in the core registry; household display names, rooms and scene targets live in the compile-time sketch configuration. Room metadata is not exposed over REST. Separate configuration from estimated runtime state; start unknown after restart rather than trusting old physical state.
 - State/sync: use the owner-observed 7/11-level counts and endpoint clamping. A successful send means the requested waveform was emitted, not that a lamp changed state. Keep states estimated or unknown unless there is actual feedback. Resync must be user initiated; calibration requires estimated power on and never changes power deliberately.
-- API contract later: GET health/devices, PATCH display name, POST explicit device actions, individual and selected-device targets, scene operations and deliberate resync. No arbitrary RF input from the UI. Stable IDs, validated requests, structured errors, distinguish pending/sent/estimated/unknown. Mock shares same contract.
-- UI: retain the [design system](design-system.md), including the Living Room layout, warm amber tokens, accessible controls, independent lamp controls and exclusions for global level adjustments. Fixed scenes assign power and brightness; temperature is a separate preference. Use the same typed API contract for the clearly labeled mock and the on-device UI; never fabricate confirmation.
+- API: see the [implemented contract](web-architecture.md#implemented-4c3b-read-only-rest-contract). No editable names or room API. The dashboard reads catalog, estimates, scenes, health and queue status and uses existing typed REST endpoints, including per-device calibrations for Resync. One request loop tracks admitted jobs without automatic replay; global Resync requires no batch endpoint.
+- UI: retain the [design system](design-system.md), including the approved accordion layout, warm amber theme and independent lamp controls. Fixed scenes assign separate power and brightness targets; temperature is a separate preference. The labeled host fixture shares the production dashboard's interface and never enters the firmware asset.
 
 ## Estimated lighting state
 
@@ -179,7 +178,7 @@ The [4C.2C foundation](#milestone-4c2c--browser-authentication-and-read-only-rou
 
 ## Milestone 4C.0 — Web application assessment
 
-The [4C.0 assessment](web-architecture.md) records the installed flash layout, expected asset budget, HTTP server comparison, open security decisions, and the proposed `/api/v1` contract. Keep the default partition layout for the probe. Serve the existing React/Vite design from the device and keep all lighting operations on the existing worker. Track HTTP requests in flight separately from terminal history; evict the oldest terminal result under pressure so history cannot block lighting. Serial must not consume HTTP results. Explicitly budget URI registrations: the proposed API alone exceeds the SDK default of eight handlers.
+The [web architecture](web-architecture.md) records the installed flash layout, asset delivery, HTTP server comparison, security decisions and implemented `/api/v1` contract. Keep the default partition layout and all lighting operations on the existing worker. Track HTTP requests in flight separately from terminal history; evict the oldest terminal result under pressure so history cannot block lighting. Serial must not consume HTTP results. The HTTP adapter dispatches explicit application routes behind a bounded set of SDK handler registrations.
 
 The assessment did not implement production HTTP or security. Its proposed comparison was carried out by the isolated 4C.1 probe.
 
@@ -246,7 +245,7 @@ A confirmed unchanged write leaves the previous effective policy in place. `nvs_
 **Complete for the owner-tested scope:** the [4C.3D.4 closeout](handoff.md#4c3d4-hardware-closeout) records owner Verify and upload, Serial disable/re-enable, exclusion checks, reboot persistence, authenticated HTTP enable/disable, REST synchronization, all-disabled master/Cozy checks, and sampled runtime metrics. Those checks do not establish instrumented RF timing, NVS power-loss behavior, configuration-fault recovery, or lamp acknowledgment. Resync lights remains a dashboard requirement and must skip disabled lamps.
 
 ## Constraints to verify before integration
-- **Flash and memory:** budget the application, LittleFS assets, and NVS within the actual partition table. The current sketch's reported application limit is not total flash. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
+- **Flash and memory:** embedded assets share the application slot, which is not the total flash capacity. Measure free heap, largest free block, and task stacks with Wi-Fi, concurrent HTTP requests, and RF activity; static compilation figures do not establish runtime headroom. Set budgets from those measurements before expanding the frontend.
 - **RF ownership:** one execution path owns the radio and command state. HTTP and Serial use the same bounded request path. Never blindly repeat a relative adjustment. After Direct TX starts, RMT owns GPIO4 until a successful `rmtDeinit()`. If ownership cannot be established, attempt CC1101 standby, latch the transmitter fault, and do not call `pinMode` or `digitalWrite`.
 - **Wi-Fi and pulse timing:** The original software-timed transmitter showed intermittent physical misses with Wi-Fi enabled. The isolated RMT prototype passed the owner's short A/B/A checks without reported misses. Compare physical pulse timing and long-duration lamp response with Wi-Fi off, idle, and under load before treating the networked build as fully characterized. Host mock traces do not prove on-air timing.
 - **Local access:** follow the [authenticated local access requirements](#authenticated-local-access). Serve only on the intended LAN interface, validate lighting requests, and reject arbitrary RF input. Same-origin hosting is not access control.

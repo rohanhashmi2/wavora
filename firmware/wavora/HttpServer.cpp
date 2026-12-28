@@ -21,6 +21,8 @@
 
 #include "BrowserAuth.h"
 #include "BrowserPages.h"
+#include "DashboardPage.h"
+#include "DashboardScript.h"
 #include "RestRead.h"
 #include "RestWrite.h"
 #include "WifiManager.h"
@@ -234,13 +236,14 @@ esp_err_t login(httpd_req_t* request, uint32_t generation) {
   return ESP_FAIL;
 }
 
-enum class Route { Root, Script, Session, Health, Devices, State, Scenes, Jobs, Job, Unknown };
+enum class Route { Root, Script, DashboardScript, Session, Health, Devices, State, Scenes, Jobs, Job, Unknown };
 constexpr char kJobsPath[] = "/api/v1/jobs";
 constexpr size_t kJobsPathLength = sizeof(kJobsPath) - 1;
 
 Route classify(const char* uri) {
   if (std::strcmp(uri, "/") == 0) return Route::Root;
   if (std::strcmp(uri, "/auth.js") == 0) return Route::Script;
+  if (std::strcmp(uri, "/dashboard.js") == 0) return Route::DashboardScript;
   if (std::strcmp(uri, "/api/v1/session") == 0) return Route::Session;
   if (std::strcmp(uri, "/api/v1/health") == 0) return Route::Health;
   if (std::strcmp(uri, "/api/v1/devices") == 0) return Route::Devices;
@@ -329,7 +332,7 @@ esp_err_t readOrLogout(httpd_req_t* request, Route route, uint32_t generation) {
   }
   if (!live(generation)) return ESP_FAIL;
   if (route == Route::Root) {
-    const char* page = !available ? web::kLockedPage : authorized ? web::kSignedInPage : web::kLoginPage;
+    const char* page = !available ? web::kLockedPage : authorized ? web::kDashboardPage : web::kLoginPage;
     return reply(request, "200 OK", kHtml, page);
   }
   if (logout) {
@@ -455,6 +458,9 @@ esp_err_t handleRequest(httpd_req_t* request) {
   if (loginRequest) return login(request, generation);
   if (mutationRequest) return mutate(request, mutation, generation);
   if (route == Route::Script) return reply(request, "200 OK", "text/javascript; charset=utf-8", web::kScript);
+  if (route == Route::DashboardScript) {
+    return reply(request, "200 OK", "text/javascript; charset=utf-8", web::kDashboardScript);
+  }
   return readOrLogout(request, route, generation);
 }
 

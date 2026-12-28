@@ -39,6 +39,7 @@ def main():
         # never consulted through the compiler's quoted-include search.
         for name in ("HttpServer.cpp", "HttpServer.h", "WifiManager.h", "DiscoveryManager.h",
                      "BrowserAuth.cpp", "BrowserAuth.h", "BrowserPages.h", "AdminAccess.h", "AdminCredentials.h",
+                     "DashboardPage.h", "DashboardScript.h",
                      "LightingWorker.h", "DeviceSelection.h", "DeviceSettings.h", "HouseholdConfig.h",
                      "RfTransmitter.h", "RfProtocol.h"):
             shutil.copyfile(firmware / name, root / name)

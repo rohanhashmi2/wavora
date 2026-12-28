@@ -60,13 +60,6 @@ constexpr char kLoginPage[] = WAVORA_PAGE_START
   "</form>" WAVORA_FEEDBACK "<noscript><p>JavaScript is required to sign in.</p></noscript>"
   WAVORA_NOTICE "<script src=\"/auth.js\" defer></script></main></html>";
 
-constexpr char kSignedInPage[] = WAVORA_PAGE_START
-  "<p class=\"subtitle\">Signed in to Wavora</p><p>Network lighting control is not available.</p>"
-  "<button type=\"button\" id=\"logout\"><span class=\"spinner\" aria-hidden=\"true\"></span>"
-  "<span class=\"button-label\">Sign out</span></button>" WAVORA_FEEDBACK
-  "<noscript><p>JavaScript is required to sign out.</p></noscript>"
-  WAVORA_NOTICE "<script src=\"/auth.js\" defer></script></main></html>";
-
 #undef WAVORA_PAGE_START
 #undef WAVORA_FEEDBACK
 #undef WAVORA_NOTICE
